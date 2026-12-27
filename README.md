@@ -3,7 +3,7 @@
 A local, Moises-style tool: upload a song, split it into instrument stems, and turn each stem into sheet music.
 
 - **Stem separation:** vocals, guitar, piano, bass, drums, other ([HT-Demucs 6-stem](https://huggingface.co/StemSplitio/htdemucs-6s-onnx), ONNX, MIT)
-- **Transcription:** polyphonic notes via Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch-ts); drums via onset detection plus a small hit classifier (kick, snare, hi-hat, 3 toms, ride, crash), written in standard drum-kit notation (hands stems up, feet stems down)
+- **Transcription:** polyphonic notes via Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch-ts); drums via onset detection plus a small hit classifier (kick, snare, hi-hat, 3 toms, ride, crash), written the way a printed bandscore does (beamed, hands stems up, feet stems down, crash as an open diamond)
 - **Analysis:** tempo, downbeat and key detection
 - **Output:** MusicXML and MIDI per instrument plus a full score, rendered in the browser with [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/)
 - **Player:** stem mixer with mute / solo / volume, waveforms, and a cursor that follows playback on the sheet
@@ -54,7 +54,7 @@ upload ─► ffmpeg decode (44.1 kHz stereo)
 
 **Instructions → plan.** Each chat message goes to Claude Opus 5 with the current plan; it answers with a
 short reply and an updated plan (structured output): instruments to transcribe, tempo, key, and rhythm detail
-(sixteenth or eighth grid). It only sets values you actually state and says so when a request isn't supported
+(sixteenth, eighth or triplet grid). It only sets values you actually state and says so when a request isn't supported
 (e.g. 3/4 time, tabs, lyrics). A stated tempo skips tempo detection but still finds the downbeat.
 
 **Band lineup.** The separation model only knows six stems, so a described lineup is mapped onto them: without a

@@ -11,11 +11,11 @@ const settings: ScoreSettings = { bpm: 120, beatOffset: 0, keyFifths: 0, keyMode
 const note = (pitch: number, start: number, duration: number, velocity = 0.8): Note => ({ pitch, start, duration, velocity });
 
 test('splitDuration keeps long values on strong positions', () => {
-  assert.deepEqual(splitDuration(0, 16).map((v) => v[1]), ['whole']);
-  assert.deepEqual(splitDuration(0, 6).map((v) => v[0]), [6]);
+  assert.deepEqual(splitDuration(0, 16).map((v) => v.type), ['whole']);
+  assert.deepEqual(splitDuration(0, 6).map((v) => v.length), [6]);
   // A quarter's worth starting on the "e" of beat 1 is split rather than notated as an off-beat quarter.
-  assert.deepEqual(splitDuration(1, 4).map((v) => v[0]), [3, 1]);
-  assert.equal(splitDuration(3, 13).reduce((s, v) => s + v[0], 0), 13);
+  assert.deepEqual(splitDuration(1, 4).map((v) => v.length), [3, 1]);
+  assert.equal(splitDuration(3, 13).reduce((s, v) => s + v.length, 0), 13);
 });
 
 test('notes are quantized onto a 16th grid and split into piano staves', () => {
@@ -129,17 +129,19 @@ test('a tempo hint fixes the BPM and still finds the downbeat', () => {
   assert.ok(Math.min(err, half - err) < 0.03, `downbeat off by ${err}s`);
 });
 
-test('drum notation follows the standard kit key: hands stem up, feet stem down', () => {
+test('transcribed drums are written like the ones copied from a book: beamed, hands stem up, feet stem down', () => {
   const drums = PARTS.find((p) => p.id === 'drums')!;
-  const hit = (pitch: number, start: number) => note(pitch, start, 0.1);
-  // One of every piece, a quarter note apart at 120 BPM.
-  const kit = [49, 42, 51, 50, 47, 38, 43, 36].map((p, i) => hit(p, i * 0.5));
-  const xml = buildMusicXml('Kit', [{ def: drums, notes: kit }], settings);
-  const notes = [...xml.matchAll(/<note>(?:<chord\/>)?<unpitched><display-step>(\w)<\/display-step><display-octave>(\d)<\/display-octave>.*?<stem>(\w+)<\/stem>(<notehead>x<\/notehead>)?/g)];
-  const written = notes.map(([, step, octave, stem, x]) => `${step}${octave}${x ? 'x' : ''}:${stem}`);
-  assert.deepEqual(written, ['A5x:up', 'G5x:up', 'F5x:up', 'E5:up', 'D5:up', 'C5:up', 'A4:up', 'F4:down']);
-  assert.match(xml, /<backup><duration>16<\/duration><\/backup>/);
-  assert.match(xml, /<note print-object="no"><rest/);
+  const hit = (pitch: number, eighth: number) => note(pitch, eighth * 0.25, 0.1); // 120 BPM
+  const eighths = Array.from({ length: 8 }, (_, i) => hit(42, i));
+  const xml = buildMusicXml('Beat', [{ def: drums, notes: [...eighths, hit(38, 2), hit(38, 6), hit(36, 0), hit(36, 4)] }], settings);
+  assert.deepEqual([...xml.matchAll(/<beam number="1">(\w+)/g)].map((m) => m[1]), ['begin', 'continue', 'continue', 'end', 'begin', 'continue', 'continue', 'end']);
+  assert.equal(xml.match(/<stem>down/g)?.length, 2);
+  assert.match(xml, /<sign>F<\/sign>/);
+
+  // Everything hit at once: the kick stays although the hands are full.
+  const crowded = buildMusicXml('Hit', [{ def: drums, notes: [49, 42, 38, 50, 36].map((p) => hit(p, 0)) }], settings);
+  assert.equal(crowded.match(/<stem>down/g)?.length, 1);
+  assert.match(crowded, /<notehead filled="no">diamond/);
 });
 
 test('a printed drum bar keeps its hi-hat signs, rests, beams and ties', () => {
@@ -161,4 +163,37 @@ test('a printed drum bar keeps its hi-hat signs, rests, beams and ties', () => {
   assert.equal(first.notes.find((n) => n.at === 7)?.tacet, true);
 
   assert.match(drumBarXml(first), /<unpitched><display-step>B<\/display-step><display-octave>3<\/display-octave>.*?<notehead filled="no">diamond<\/notehead>.*?<accent/);
+});
+
+test('the triplet grid splits eighths in three and keeps plain eighths plain', () => {
+  const triplets: ScoreSettings = { ...settings, subdivision: 6 };
+  const beat = 60 / settings.bpm;
+  const at = (pitch: number, beats: number) => note(pitch, settings.beatOffset + beats * beat, 0.05);
+  const drums = PARTS.find((p) => p.id === 'drums')!;
+  // Shuffle: the third part of each eighth, then two plain eighths.
+  const xml = buildMusicXml('Shuffle', [{ def: drums, notes: [0, 1 / 3, 1 / 2, 5 / 6, 1, 1.5].map((b) => at(42, b)) }], triplets);
+  assert.match(xml, /<divisions>6</);
+  const hands = xml.split('<backup>')[0];
+  const values = [...hands.matchAll(/<unpitched>.*?<duration>(\d+)<\/duration>.*?<type>(\w+)<\/type>(<time-modification>)?/g)].map((m) => `${m[1]}${m[2]}${m[3] ? '*' : ''}`);
+  assert.deepEqual(values, ['2eighth*', '116th*', '2eighth*', '116th*', '3eighth', '3eighth']);
+  assert.deepEqual([...hands.matchAll(/<tuplet type="(\w+)"/g)].map((m) => m[1]), ['start', 'stop', 'start', 'stop']);
+
+  // A note that merely ends inside an eighth makes no triplet.
+  assert.doesNotMatch(buildMusicXml('x', [{ def: PARTS.find((p) => p.id === 'bass')!, notes: [note(40, settings.beatOffset, beat * 0.8)] }], triplets), /<tuplet/);
+
+  // Whatever the notes, every voice fills its bar exactly.
+  const bass = PARTS.find((p) => p.id === 'bass')!;
+  for (let seed = 1; seed < 40; seed++) {
+    const notes = Array.from({ length: 9 }, (_, i) => note(40 + i, settings.beatOffset + (((i * 7 * seed) % 24) / 6) * beat, (((i * seed) % 11) + 1) * 0.07));
+    for (const def of [bass, drums]) {
+      const own = def === bass ? notes : notes.map((n, i) => ({ ...n, pitch: [36, 38, 42][i % 3] }));
+      for (const measure of buildMusicXml('x', [{ def, notes: own }], triplets).match(/<measure.*?<\/measure>/g)!) {
+        for (const voice of measure.split(/<backup>.*?<\/backup>/)) {
+          const sum = [...voice.matchAll(/<note>(?!<chord)(?:(?!<\/note>).)*?<duration>(\d+)/g)].reduce((s, m) => s + Number(m[1]), 0);
+          assert.equal(sum, 24);
+          assert.equal(voice.match(/type="start" bracket/g)?.length, voice.match(/type="stop" bracket/g)?.length);
+        }
+      }
+    }
+  }
 });

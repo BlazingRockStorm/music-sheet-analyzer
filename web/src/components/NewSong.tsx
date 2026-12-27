@@ -427,6 +427,7 @@ function PlanEditor({ plan, disabled, onChange }: { plan: ProcessingPlan; disabl
         <select value={plan.rhythm} onChange={(e) => set({ rhythm: e.target.value as ProcessingPlan['rhythm'] })} disabled={disabled}>
           <option value="sixteenth">Detailed (sixteenth notes)</option>
           <option value="eighth">Simple (eighth notes)</option>
+          <option value="triplet">Triplets (shuffle, swing)</option>
         </select>
       </label>
     </div>

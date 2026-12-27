@@ -107,7 +107,7 @@ app.post<{ Params: { id: string }; Body: ScoreSettings }>(
           beatOffset: { type: 'number', minimum: -60, maximum: 600 },
           keyFifths: { type: 'integer', minimum: -7, maximum: 7 },
           keyMode: { type: 'string', enum: ['major', 'minor'] },
-          subdivision: { type: 'integer', enum: [2, 4] },
+          subdivision: { type: 'integer', enum: [2, 4, 6] },
         },
       },
     },

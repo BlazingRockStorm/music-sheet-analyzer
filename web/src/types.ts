@@ -21,7 +21,7 @@ export interface ScoreSettings {
   beatOffset: number;
   keyFifths: number;
   keyMode: KeyMode;
-  subdivision?: 2 | 4;
+  subdivision?: 2 | 4 | 6;
 }
 
 export type TomId = 'tom_high' | 'tom_mid' | 'tom_floor';
@@ -47,7 +47,7 @@ export interface ProcessingPlan {
   bpm: number | null;
   keyFifths: number | null;
   keyMode: KeyMode | null;
-  rhythm: 'sixteenth' | 'eighth';
+  rhythm: 'sixteenth' | 'eighth' | 'triplet';
 }
 
 export const DEFAULT_PLAN: ProcessingPlan = { lineup: [], instruments: [], drumToms: [], drumCymbals: [], bpm: null, keyFifths: null, keyMode: null, rhythm: 'sixteenth' };

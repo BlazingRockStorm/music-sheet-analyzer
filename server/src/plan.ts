@@ -26,8 +26,8 @@ export const PlanSchema = z.object({
     .array(z.enum(CYMBAL_IDS))
     .describe('Cymbals the drummer plays, only if the user listed them: hihat, ride, crash. Empty = unknown.'),
   rhythm: z
-    .enum(['sixteenth', 'eighth'])
-    .describe('Smallest note value on the sheet: "sixteenth" (default, detailed) or "eighth" (simpler, easier to read).'),
+    .enum(['sixteenth', 'eighth', 'triplet'])
+    .describe('Smallest note value on the sheet: "sixteenth" (default, detailed) "eighth" (simpler, easier to read), or "triplet" (eighths split in three: songs with a shuffle, swing or triplet feel).'),
 });
 
 export type ProcessingPlan = z.infer<typeof PlanSchema>;

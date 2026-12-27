@@ -332,12 +332,13 @@ function SettingsForm({ job, onChange }: { job: Job; onChange: (job: Job) => voi
       <div className="field">
         <label htmlFor="rhythm">Rhythm detail</label>
         <div className="row">
-          <select id="rhythm" value={draft.subdivision ?? 4} onChange={(e) => set({ subdivision: Number(e.target.value) as 2 | 4 })}>
+          <select id="rhythm" value={draft.subdivision ?? 4} onChange={(e) => set({ subdivision: Number(e.target.value) as 2 | 4 | 6 })}>
             <option value={4}>Detailed (sixteenth notes)</option>
             <option value={2}>Simple (eighth notes)</option>
+            <option value={6}>Triplets (shuffle, swing)</option>
           </select>
         </div>
-        <span className="hint">Simple rounds every note to the nearest eighth, which is easier to read.</span>
+        <span className="hint">Simple rounds every note to the nearest eighth, which is easier to read. Triplets splits every eighth in three.</span>
       </div>
 
       <div className="settings-actions">

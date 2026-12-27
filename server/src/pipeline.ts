@@ -101,7 +101,7 @@ export async function processSong(dir: string, inputPath: string, title: string,
   await writeFile(path.join(dir, 'analysis.json'), JSON.stringify(analysis));
 
   report('scoring', 0);
-  const subdivision = plan.rhythm === 'eighth' ? 2 : 4;
+  const subdivision = ({ eighth: 2, sixteenth: 4, triplet: 6 } as const)[plan.rhythm];
   const tempo = estimateTempo(mixMono, ANALYSIS_SR);
   const key = detectKey(analysis.parts.filter((p) => partKind(p.id) === 'pitched').flatMap((p) => p.notes));
   const detected = { bpm: tempo.bpm, beatOffset: round3(tempo.beatOffset), keyFifths: key.fifths, keyMode: key.mode, keyName: key.name, subdivision } as const;
@@ -207,7 +207,7 @@ export async function separateAndEncode(dir: string, mix: Stereo, outputs: Outpu
 /** (Re)generate MusicXML + MIDI for every part and the full score. */
 /** The printed bars from the sheet's first measure on; none if the user moved the bar lines away from the printed ones. */
 function printedBars({ printed }: Analysis, settings: ScoreSettings, tl: Timeline): PrintedBars | undefined {
-  if (!printed || printed.bpm !== settings.bpm) return undefined;
+  if (!printed || printed.bpm !== settings.bpm || tl.grid !== 4) return undefined;
   const skipped = (tl.origin - printed.start) / tl.measureSec;
   if (Math.abs(skipped - Math.round(skipped)) > 0.01 || skipped < -0.01) return undefined;
   return { drums: printed.drums.slice(Math.round(skipped)) };
