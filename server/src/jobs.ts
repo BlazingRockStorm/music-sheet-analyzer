@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -29,6 +29,8 @@ export interface Job {
 
 export class JobStore {
   private jobs = new Map<string, Job>();
+  /** When each job.json was last read or written here. */
+  private seen = new Map<string, number>();
   private queue: Promise<void> = Promise.resolve();
 
   async load(): Promise<void> {
@@ -43,6 +45,30 @@ export class JobStore {
         this.jobs.set(job.id, job);
       } catch {
         // Not a job directory (or a half-written one); ignore.
+      }
+    }
+  }
+
+  /**
+   * Picks up songs changed on disk by the scripts. Without it the server would send the old bar lines along with the
+   * new sheets, and the cursor would run beside the music until a restart.
+   */
+  async refresh(): Promise<void> {
+    const idle = (job: Job | undefined) => job?.status !== 'queued' && job?.status !== 'processing';
+    const ids = await readdir(JOBS_DIR);
+    for (const id of this.jobs.keys()) if (!ids.includes(id) && idle(this.jobs.get(id))) this.jobs.delete(id);
+    for (const id of ids) {
+      if (!idle(this.jobs.get(id))) continue;
+      try {
+        const file = path.join(JOBS_DIR, id, 'job.json');
+        const { mtimeMs } = await stat(file);
+        if (this.jobs.has(id) && this.seen.get(id) === mtimeMs) continue;
+        const job: Job = JSON.parse(await readFile(file, 'utf8'));
+        if (!idle(job) || !idle(this.jobs.get(id))) continue;
+        this.jobs.set(id, job);
+        this.seen.set(id, mtimeMs);
+      } catch {
+        // Not a job directory, or one being written: next time.
       }
     }
   }

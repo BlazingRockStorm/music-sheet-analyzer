@@ -82,6 +82,8 @@ Mục `[drum_marks]` ghi những ký hiệu in trên khuông trống mà vị tr
 | `no_accent: 36 37@0,4` | Crash không có dấu nhấn |
 | `flam: 38@12` | Snare có nốt láy |
 | `tacet: 11@S7` | Nốt trong ngoặc, "1×tacet" |
+| `ghost: 20@7,15` | Nốt snare nhẹ in trong ngoặc, có 2 gạch tremolo |
+| `circled_open: 20 21` | Hi-hat mở in bằng dấu x khoanh tròn, không có `o` |
 | `plain_open: 25-35` | Hi-hat mở in `x` trơn dưới chữ "H.O", không có `o` |
 | `plus: 25@12` | Hi-hat đóng có `+` trong ô toàn `x` trơn |
 | `cup: 26-31` | Ride gõ vào chỏm (Cup), in hình thoi rỗng |
@@ -123,3 +125,14 @@ npx tsx scripts/score-to-job.ts ../training_data/nghe-si--ten-bai
 ```
 
 Lệnh tạo một bài tên `<tên bài> (bandscore)` trong app, có sheet từng phần. Nếu đã khớp với bản thu (bước trên) và bản thu giữ một tempo, app phát chính bản thu, tách thành từng nhạc cụ; nếu chưa thì phát tiếng tổng hợp. Khởi động lại server để bài hiện ra. Chạy lại lệnh sẽ thay bài cũ.
+
+## Chỉ có tab của vài ô
+
+Với bài đã có trong app, chỉ cần tab của vài ô: chép vào `score.txt` (`play: 20-21` = số ô in trên tab), chạy `score-compile.ts`, rồi trong `server/`:
+
+```
+npx tsx scripts/given-bars.ts ../training_data/<bài> <job id> 0:54 --swing --short-bar 1:35
+npx tsx scripts/retranscribe.ts <job id>
+```
+
+`0:54` là lúc ô đầu tiên bắt đầu; vạch nhịp cả bài dời theo. `--swing`: móc kép viết thẳng nhưng chơi swing. `--short-bar`: một thời điểm nằm trong ô chỉ dài 2 phách.

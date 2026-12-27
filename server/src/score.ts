@@ -10,6 +10,12 @@ export interface ScoreSettings {
   keyMode: 'major' | 'minor';
   /** Rhythm grid in steps per quarter note: 4 = sixteenths, 2 = eighths, 6 = eighths split in three. Missing on older jobs = 4. */
   subdivision?: 2 | 4 | 6;
+  /** Sixteenths are played swung, the second of each pair late, but written straight. */
+  swing?: boolean;
+  /** Bars of only two beats: any time (s) inside each. */
+  shortBars?: number[];
+  /** Number of the first bar, to match a printed score. Missing = 1. */
+  firstBar?: number;
 }
 
 export interface ScorePart {
@@ -22,6 +28,12 @@ export interface PrintedBars {
   drums: DrumBar[];
 }
 
+/** A few bars the user supplied for a transcribed song: their drum staff, from the bar that starts at `start` seconds. */
+export interface GivenBars {
+  start: number;
+  drums: DrumBar[];
+}
+
 export interface Timeline {
   /** Song time (s) of tick 0, always a downbeat at or before the first note. */
   origin: number;
@@ -31,6 +43,36 @@ export interface Timeline {
   grid: Grid;
   /** Quantization step in ticks. */
   step: number;
+  swing: boolean;
+  /** Ticks inside bars of two beats, in order. */
+  shortBars: number[];
+}
+
+interface Bar {
+  start: number;
+  beats: 2 | 4;
+}
+
+/** The bars up to and including the one that holds the last tick. */
+function barsUntil(tl: Timeline, lastTick: number): Bar[] {
+  const bars: Bar[] = [];
+  let start = 0;
+  do {
+    const beats = tl.shortBars.some((t) => t >= start && t < start + 2 * tl.grid) ? 2 : 4;
+    bars.push({ start, beats });
+    start += beats * tl.grid;
+  } while (start <= lastTick);
+  return bars;
+}
+
+/** Nearest grid position of a time, in ticks. */
+function toGrid(sec: number, tl: Timeline): number {
+  const ticks = (sec - tl.origin) / tl.tickSec;
+  if (!tl.swing) return Math.round(ticks / tl.step) * tl.step;
+  // The second sixteenth of a pair sounds at two thirds of the eighth.
+  const pair = Math.floor(ticks / 2);
+  const within = ticks / 2 - pair;
+  return 2 * pair + (within < 1 / 3 ? 0 : within < 5 / 6 ? 1 : 2);
 }
 
 export function makeTimeline(settings: ScoreSettings, parts: ScorePart[]): Timeline {
@@ -45,7 +87,8 @@ export function makeTimeline(settings: ScoreSettings, parts: ScorePart[]): Timel
     while (origin - firstNote > (step * tickSec) / 2) origin -= measureSec;
     while (firstNote - origin >= measureSec) origin += measureSec;
   }
-  return { origin, tickSec, measureSec, grid, step };
+  const shortBars = (settings.shortBars ?? []).map((sec) => Math.floor((sec - origin) / tickSec)).sort((a, b) => a - b);
+  return { origin, tickSec, measureSec, grid, step, swing: settings.swing === true && grid === 4 && step === 1, shortBars };
 }
 
 interface Event {
@@ -61,22 +104,22 @@ function inStaff(pitch: number, staff: StaffDef): boolean {
 /** Quantize notes to the grid and reduce them to non-overlapping chord events for one staff. */
 export function staffEvents(part: ScorePart, staff: StaffDef, tl: Timeline): Event[] {
   const isDrums = part.def.kind === 'drums';
-  const byStart = new Map<number, { pitch: number; end: number; velocity: number }[]>();
+  const byStart = new Map<number, { pitch: number; end: number; velocity: number; copied?: boolean }[]>();
   for (const n of part.notes) {
     const pitch = n.pitch + 12 * part.def.writtenOctaveShift;
     if (!inStaff(pitch, staff)) continue;
-    const toGrid = (sec: number) => Math.round((sec - tl.origin) / tl.tickSec / tl.step) * tl.step;
-    const start = Math.max(0, toGrid(n.start));
-    const end = Math.max(start + tl.step, toGrid(n.start + n.duration));
+    const start = Math.max(0, toGrid(n.start, tl));
+    const end = Math.max(start + tl.step, toGrid(n.start + n.duration, tl));
     const group = byStart.get(start) ?? [];
-    group.push({ pitch, end, velocity: n.velocity });
+    group.push({ pitch, end, velocity: n.velocity, copied: n.copied });
     byStart.set(start, group);
   }
 
   const starts = [...byStart.keys()].sort((a, b) => a - b);
   return starts.map((start, i) => {
-    const group = byStart.get(start)!.sort((a, b) => b.velocity - a.velocity).slice(0, part.def.maxPolyphony);
-    let end = isDrums ? start + tl.grid : Math.max(...group.map((g) => g.end));
+    const group = byStart.get(start)!.sort((a, b) => b.velocity - a.velocity).filter((g, rank) => g.copied || rank < part.def.maxPolyphony);
+    // Drum hits have no length of their own; their staff is written by drumBars.
+    let end = isDrums ? start + 1 : Math.max(...group.map((g) => g.end));
     // Only note starts are worth a triplet: ends go to the nearest eighth, at least the one the note starts in.
     if (tl.grid === 6) end = 3 * Math.max(Math.round(end / 3), Math.floor(start / 3) + 1);
     if (i + 1 < starts.length) {
@@ -84,8 +127,6 @@ export function staffEvents(part: ScorePart, staff: StaffDef, tl: Timeline): Eve
       // Transcribed notes tend to end a little early; close gaps up to an eighth so the sheet isn't littered with short rests.
       end = next - end <= eighth(tl.grid) ? next : Math.min(end, next);
     }
-    // Drum hits never tie across a bar line.
-    if (isDrums) end = Math.min(end, Math.ceil((start + 1) / (4 * tl.grid)) * 4 * tl.grid);
     const pitches = [...new Set(group.map((g) => g.pitch))].sort((a, b) => a - b);
     return { start, end, pitches };
   });
@@ -122,17 +163,17 @@ function pitchXml(midi: number, keyFifths: number): string {
 }
 
 /** Drums by General MIDI key. */
-const DRUM_PIECE: Record<number, DrumPiece> = { 36: 'K', 38: 'S', 42: 'HC', 43: 'F', 47: 'T', 50: 'H', 49: 'C', 51: 'R' };
+const DRUM_PIECE: Record<number, DrumPiece> = { 36: 'K', 38: 'S', 42: 'HC', 46: 'HO', 43: 'F', 47: 'T', 50: 'H', 49: 'C', 51: 'R' };
 
 /** Transcribed drums as bars of the same staff that scores copied from a book use. Open hi-hats are not told apart. */
 export function drumBars(part: ScorePart, tl: Timeline): DrumBar[] {
-  const bars: DrumBar[] = [];
+  const layout: Bar[] = barsUntil(tl, Math.max(0, ...part.notes.map((n) => toGrid(n.start, tl))));
+  const bars = layout.map(({ beats }, m): DrumBar => ({ number: m + 1, notes: [], ...(beats === 2 ? { beats } : {}) }));
   // Hands and feet are limited separately, so that a busy moment does not lose its kick.
   const [feet, hands] = [true, false].map((kick) => staffEvents({ def: part.def, notes: part.notes.filter((n) => (DRUM_PIECE[n.pitch] === 'K') === kick) }, part.def.staves[0], tl));
   for (const { start, pitches } of [...hands, ...feet]) {
-    const m = Math.floor(start / (4 * tl.grid));
-    while (bars.length <= m) bars.push({ number: bars.length + 1, notes: [] });
-    for (const piece of pitches.flatMap((p) => DRUM_PIECE[p] ?? [])) bars[m].notes.push({ at: start % (4 * tl.grid), piece, ...(piece === 'C' ? { accent: true } : {}) });
+    const m = layout.findLastIndex((b) => b.start <= start);
+    for (const piece of pitches.flatMap((p) => DRUM_PIECE[p] ?? [])) bars[m].notes.push({ at: start - layout[m].start, piece, ...(piece === 'C' ? { accent: true } : {}) });
   }
   return bars;
 }
@@ -164,9 +205,9 @@ interface MeasureCtx {
   grid: Grid;
 }
 
-function staffMeasureXml(events: Event[], measureStart: number, ctx: MeasureCtx): string {
+function staffMeasureXml(events: Event[], { start: measureStart, beats }: Bar, ctx: MeasureCtx): string {
   const { layer, grid } = ctx;
-  const measureEnd = measureStart + 4 * grid;
+  const measureEnd = measureStart + beats * grid;
   const tail = ({ type, dots }: NoteValue, modification: string) =>
     `<voice>${layer.voice}</voice><type>${type}</type>${'<dot/>'.repeat(dots)}${modification}<staff>${layer.staffNo}</staff>`;
 
@@ -182,7 +223,7 @@ function staffMeasureXml(events: Event[], measureStart: number, ctx: MeasureCtx)
 
   const inMeasure = events.filter((e) => e.end > measureStart && e.start < measureEnd);
   if (inMeasure.length === 0) {
-    return `<note><rest measure="yes"/><duration>${4 * grid}</duration><voice>${layer.voice}</voice><staff>${layer.staffNo}</staff></note>`;
+    return `<note><rest measure="yes"/><duration>${beats * grid}</duration><voice>${layer.voice}</voice><staff>${layer.staffNo}</staff></note>`;
   }
 
   for (const e of inMeasure) {
@@ -211,14 +252,21 @@ function staffMeasureXml(events: Event[], measureStart: number, ctx: MeasureCtx)
   return xml;
 }
 
-export function buildMusicXml(title: string, parts: ScorePart[], settings: ScoreSettings, tl = makeTimeline(settings, parts), printed?: PrintedBars): string {
+export function buildMusicXml(title: string, parts: ScorePart[], settings: ScoreSettings, tl = makeTimeline(settings, parts), printed?: PrintedBars, given?: GivenBars): string {
   const { grid } = tl;
-  const measure = 4 * grid;
   const layersByPart = parts.map((p) => layersOf(p.def));
   const eventsByPart = parts.map((p, pi) => layersByPart[pi].map((l) => staffEvents(p, l.staff, tl)));
-  const drumsByPart = parts.map((p) => (p.def.kind === 'drums' ? (printed?.drums ?? drumBars(p, tl)) : undefined));
-  const lastTick = Math.max(0, ...eventsByPart.flat(2).map((e) => e.end));
-  const measureCount = printed?.drums.length ?? Math.max(1, Math.ceil(lastTick / measure));
+  const lastTick = Math.max(1, ...eventsByPart.flat(2).map((e) => e.end));
+  const bars = printed ? printed.drums.map((_, m): Bar => ({ start: m * 4 * grid, beats: 4 })) : barsUntil(tl, lastTick - 1);
+  const measureCount = bars.length;
+  const givenFrom = given && grid === 4 ? bars.findIndex((b) => b.start === toGrid(given.start, tl)) : -1;
+  const drumsOf = (p: ScorePart) => {
+    if (printed) return printed.drums;
+    const own = drumBars(p, tl);
+    if (givenFrom >= 0) given!.drums.forEach((bar, i) => (own[givenFrom + i] = bar));
+    return own;
+  };
+  const drumsByPart = parts.map((p) => (p.def.kind === 'drums' ? drumsOf(p) : undefined));
 
   const partList = parts
     .map((p, i) => {
@@ -235,7 +283,9 @@ export function buildMusicXml(title: string, parts: ScorePart[], settings: Score
       for (let m = 0; m < measureCount; m++) {
         const printedBar = printed?.drums[m];
         const isDrums = p.def.kind === 'drums';
-        xml += `<measure number="${printedBar?.number ?? m + 1}">`;
+        const { beats } = bars[m];
+        xml += `<measure number="${printedBar?.number ?? m + (settings.firstBar ?? 1)}">`;
+        if (m > 0 && beats !== bars[m - 1].beats) xml += `<attributes><time><beats>${beats}</beats><beat-type>4</beat-type></time></attributes>`;
         if (m === 0) {
           const key = isDrums ? '' : `<key><fifths>${settings.keyFifths}</fifths><mode>${settings.keyMode}</mode></key>`;
           const stavesXml = staves.length > 1 ? `<staves>${staves.length}</staves>` : '';
@@ -243,15 +293,16 @@ export function buildMusicXml(title: string, parts: ScorePart[], settings: Score
           const transpose = p.def.writtenOctaveShift
             ? `<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>${-p.def.writtenOctaveShift}</octave-change></transpose>`
             : '';
-          xml += `<attributes><divisions>${grid}</divisions>${key}<time${isDrums ? ' symbol="common"' : ''}><beats>4</beats><beat-type>4</beat-type></time>${stavesXml}${clefs}${transpose}</attributes>`;
+          xml += `<attributes><divisions>${grid}</divisions>${key}<time${isDrums ? ' symbol="common"' : ''}><beats>${beats}</beats><beat-type>4</beat-type></time>${stavesXml}${clefs}${transpose}</attributes>`;
           if (pi === 0) {
             xml += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${settings.bpm}</per-minute></metronome></direction-type><sound tempo="${settings.bpm}"/></direction>`;
+            if (tl.swing) xml += '<direction placement="above"><direction-type><words font-size="9">Swing 16ths</words></direction-type></direction>';
           }
         }
-        if (isDrums) xml += drumBarXml(drumsByPart[pi]![m] ?? { number: m + 1, notes: [] }, grid);
+        if (isDrums) xml += drumBarXml(drumsByPart[pi]![m] ?? { number: m + 1, notes: [], ...(beats === 2 ? { beats } : {}) }, grid);
         else layersByPart[pi].forEach((layer, li) => {
-          if (li > 0) xml += `<backup><duration>${measure}</duration></backup>`;
-          xml += staffMeasureXml(eventsByPart[pi][li], m * measure, { part: p, keyFifths: settings.keyFifths, layer, grid });
+          if (li > 0) xml += `<backup><duration>${beats * grid}</duration></backup>`;
+          xml += staffMeasureXml(eventsByPart[pi][li], bars[m], { part: p, keyFifths: settings.keyFifths, layer, grid });
         });
         if (printedBar?.doubleBar) xml += `<barline location="right"><bar-style>light-light</bar-style></barline>`;
         if (m === measureCount - 1) xml += `<barline location="right"><bar-style>light-heavy</bar-style></barline>`;

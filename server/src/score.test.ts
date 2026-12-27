@@ -147,7 +147,7 @@ test('transcribed drums are written like the ones copied from a book: beamed, ha
 test('a printed drum bar keeps its hi-hat signs, rests, beams and ties', () => {
   const marks: DrumMarks = {
     plainHats: new Set(), held: new Set(), long: new Set(), doubleBars: new Set(),
-    fermatas: new Set(), alternatives: new Set(), noAccent: new Map(), flams: new Map(), tacet: new Map([[1, [{ piece: 'S', at: 7 }]]]), plus: new Map(), plainOpen: new Set(), cups: new Set(),
+    fermatas: new Set(), alternatives: new Set(), noAccent: new Map(), flams: new Map(), tacet: new Map([[1, [{ piece: 'S', at: 7 }]]]), plus: new Map(), plainOpen: new Set(), cups: new Set(), ghosts: new Map(), circledOpen: new Set(),
     graceOpen: new Map(), silent: new Map(), lengths: new Map(),
   };
   const hits = (text: string) => text.split(' ').map((t) => ({ piece: t.replace(/\d+/, '') as DrumPiece, at: Number(/\d+/.exec(t)![0]) }));
@@ -194,6 +194,31 @@ test('the triplet grid splits eighths in three and keeps plain eighths plain', (
           assert.equal(voice.match(/type="start" bracket/g)?.length, voice.match(/type="stop" bracket/g)?.length);
         }
       }
+    }
+  }
+});
+
+test('swung sixteenths are written straight, and a two-beat bar moves the bar lines after it', () => {
+  const beat = 60 / settings.bpm;
+  const drums = PARTS.find((p) => p.id === 'drums')!;
+  const bass = PARTS.find((p) => p.id === 'bass')!;
+  const at = (pitch: number, beats: number) => note(pitch, settings.beatOffset + beats * beat, 0.05);
+  const swung = buildMusicXml('Swing', [{ def: drums, notes: [0, 1 / 3, 1 / 2, 5 / 6, 1].map((b) => at(42, b)) }], { ...settings, swing: true });
+  const hands = [...swung.split('<backup>')[0].matchAll(/<unpitched>.*?<duration>(\d+)/g)].map((m) => m[1]);
+  assert.deepEqual(hands, ['1', '1', '1', '1', '4']);
+
+  // Downbeats at 0 and 4, a short bar from 8 to 10, then 10 and 14.
+  const downbeats = [0, 4, 8, 10, 14];
+  const short: ScoreSettings = { ...settings, shortBars: [settings.beatOffset + 9 * beat], firstBar: 3 };
+  for (const [def, pitch] of [[bass, 40], [drums, 36]] as const) {
+    const measures = buildMusicXml('Short', [{ def, notes: downbeats.map((b) => at(pitch, b)) }], short).match(/<measure.*?<\/measure>/g)!;
+    assert.deepEqual(measures.map((m) => /number="(\d+)"/.exec(m)![1]), ['3', '4', '5', '6', '7']);
+    assert.deepEqual(measures.map((m) => /<beats>(\d)/.exec(m)?.[1]), ['4', undefined, '2', '4', undefined]);
+    for (const [i, m] of measures.entries()) {
+      const voice = m.split(/<backup>.*?<\/backup>/).at(-1)!;
+      assert.match(/<note>.*?<\/note>/.exec(voice)![0], /<pitch>|<unpitched>/, `bar ${i} starts with its note`);
+      const total = [...voice.matchAll(/<duration>(\d+)/g)].reduce((s, d) => s + Number(d[1]), 0);
+      assert.equal(total, i === 2 ? 8 : 16);
     }
   }
 });

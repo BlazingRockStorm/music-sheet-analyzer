@@ -14,7 +14,7 @@ import { decodeMono } from '../src/audio';
 import { transcribeDrums } from '../src/drums';
 import { detectKey } from '../src/analysis';
 import { PARTS } from '../src/parts';
-import { partKind, writeSheets, type Analysis } from '../src/pipeline';
+import { partKind, useGivenBars, writeSheets, type Analysis } from '../src/pipeline';
 import { transcribePitched } from '../src/transcribe';
 
 const id = process.argv[2] ?? '';
@@ -45,7 +45,7 @@ if ((job.plan.keyFifths ?? null) === null) {
   settings = { ...settings, keyFifths: key.fifths, keyMode: key.mode, keyName: key.name };
 }
 const accuracy = estimateAccuracy(heard);
-const outputs = await writeSheets(dir, analysis, settings);
+const outputs = await writeSheets(dir, Object.assign(analysis, useGivenBars(analysis)), settings);
 job.result = { ...job.result, ...outputs, settings, accuracy, revision: job.result.revision + 1 };
 writeFileSync(path.join(dir, 'analysis.json'), JSON.stringify(analysis));
 writeFileSync(path.join(dir, 'job.json'), JSON.stringify(job, null, 2));

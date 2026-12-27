@@ -187,19 +187,24 @@ function SheetViewer({ url, zoom, follow, mixer, origin, bpm }: { url: string; z
     if (!osmd) return;
     const measureSec = 240 / bpm; // 4/4: one measure = one whole note
     let lastTarget = -1;
+    let frame = 0;
+    // Every frame, so that the highlight does not trail behind the note that is heard.
+    const loop = () => {
+      sync();
+      frame = requestAnimationFrame(loop);
+    };
     const sync = () => {
       // The sheet may have been swapped out (new file / cleared) since this timer started.
       const cursor = osmdRef.current === osmd ? osmd.cursor : undefined;
       if (!cursor?.Iterator) return;
       const target = (mixer.getTime() - origin) / measureSec;
-      if (Math.abs(target - lastTarget) < 0.01) return;
+      if (Math.abs(target - lastTarget) < 0.001) return;
       lastTarget = target;
       moveCursorTo(cursor, target);
       if (mixer.playing) scrollIntoView(scrollRef.current, cursor.cursorElement);
     };
-    sync();
-    const timer = setInterval(sync, 100);
-    return () => clearInterval(timer);
+    loop();
+    return () => cancelAnimationFrame(frame);
   }, [state, follow, mixer, origin, bpm, url]);
 
   return (
@@ -312,6 +317,23 @@ function SettingsForm({ job, onChange }: { job: Job; onChange: (job: Job) => voi
       </div>
 
       <div className="field">
+        <label htmlFor="short-bars">Bars of 2 beats (seconds)</label>
+        <div className="row">
+          <input
+            id="short-bars"
+            type="text"
+            placeholder="none"
+            defaultValue={(draft.shortBars ?? []).join(', ')}
+            onChange={(e) => {
+              const times = e.target.value.split(/[,\s]+/).filter(Boolean).map(Number).filter((t) => t >= 0);
+              set({ shortBars: times.length ? times : undefined });
+            }}
+          />
+        </div>
+        <span className="hint">If the bar lines are right at first and two beats off later: a time inside the short bar where it changes.</span>
+      </div>
+
+      <div className="field">
         <label htmlFor="key">Key signature</label>
         <div className="row">
           <select id="key" value={draft.keyFifths} onChange={(e) => set({ keyFifths: Number(e.target.value) })}>
@@ -332,13 +354,16 @@ function SettingsForm({ job, onChange }: { job: Job; onChange: (job: Job) => voi
       <div className="field">
         <label htmlFor="rhythm">Rhythm detail</label>
         <div className="row">
-          <select id="rhythm" value={draft.subdivision ?? 4} onChange={(e) => set({ subdivision: Number(e.target.value) as 2 | 4 | 6 })}>
+          <select id="rhythm" value={draft.swing ? 'swing' : (draft.subdivision ?? 4)}
+            onChange={(e) => set(e.target.value === 'swing' ? { subdivision: 4, swing: true } : { subdivision: Number(e.target.value) as 2 | 4 | 6, swing: undefined })}
+          >
             <option value={4}>Detailed (sixteenth notes)</option>
             <option value={2}>Simple (eighth notes)</option>
-            <option value={6}>Triplets (shuffle, swing)</option>
+            <option value="swing">Swung sixteenths, written straight</option>
+            <option value={6}>Triplets</option>
           </select>
         </div>
-        <span className="hint">Simple rounds every note to the nearest eighth, which is easier to read. Triplets splits every eighth in three.</span>
+        <span className="hint">Simple rounds every note to the nearest eighth, which is easier to read. Swung and Triplets are both for songs with a shuffle feel.</span>
       </div>
 
       <div className="settings-actions">
@@ -355,5 +380,5 @@ function SettingsForm({ job, onChange }: { job: Job; onChange: (job: Job) => voi
 }
 
 function pickSettings(s: ScoreSettings): ScoreSettings {
-  return { bpm: s.bpm, beatOffset: s.beatOffset, keyFifths: s.keyFifths, keyMode: s.keyMode, subdivision: s.subdivision ?? 4 };
+  return { bpm: s.bpm, beatOffset: s.beatOffset, keyFifths: s.keyFifths, keyMode: s.keyMode, subdivision: s.subdivision ?? 4, swing: s.swing || undefined, shortBars: s.shortBars?.length ? s.shortBars : undefined, firstBar: s.firstBar };
 }

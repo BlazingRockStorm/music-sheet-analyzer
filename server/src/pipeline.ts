@@ -10,7 +10,7 @@ import { audioKey, chordalShare, resolveLineup, type OutputPart } from './lineup
 import { PARTS, type Note, type PartId } from './parts';
 import type { ProcessingPlan } from './plan';
 import type { DrumBar } from './drum-notation';
-import { buildMusicXml, makeTimeline, type PrintedBars, type ScorePart, type ScoreSettings, type Timeline } from './score';
+import { buildMusicXml, makeTimeline, type GivenBars, type PrintedBars, type ScorePart, type ScoreSettings, type Timeline } from './score';
 import { separate, type StemId } from './separate';
 import { splitGuitars } from './stereo';
 import { transcribePitched } from './transcribe';
@@ -62,6 +62,24 @@ export interface Analysis {
   parts: { id: PartId; notes: Note[] }[];
   /** Songs copied from a printed score: the drum staff as printed, one bar after another from `start` (seconds) at `bpm`. */
   printed?: { bpm: number; start: number; drums: DrumBar[] };
+  /** Bars the user supplied for this song. They replace what is heard from `start` to `end` seconds, also when it is transcribed again. */
+  given?: GivenBars & { end: number; parts: { id: PartId; notes: Note[] }[] };
+}
+
+export function useGivenBars(analysis: Analysis): Analysis {
+  const { given } = analysis;
+  if (!given) return analysis;
+  const EARLY = 0.1; // a note of the first bar may be heard a little before it
+  const inside = (n: Note) => n.start >= given.start - EARLY && n.start < given.end - EARLY;
+  return {
+    ...analysis,
+    parts: analysis.parts.map((part) => {
+      const own = given.parts.find((p) => p.id === part.id);
+      if (!own) return part;
+      const around = part.notes.filter((n) => !inside(n)).map((n) => (n.start < given.start ? { ...n, duration: Math.min(n.duration, given.start - n.start) } : n));
+      return { ...part, notes: [...around, ...own.notes].sort((a, b) => a.start - b.start) };
+    }),
+  };
 }
 
 type Report = (stage: Stage, progress: number) => void;
@@ -228,12 +246,12 @@ export async function writeSheets(dir: string, analysis: Analysis, settings: Sco
   for (const sp of scoreParts) {
     const musicxml = `sheets/${sp.def.id}.musicxml`;
     const midi = `sheets/${sp.def.id}.mid`;
-    await writeFile(path.join(dir, musicxml), buildMusicXml(`${analysis.title} — ${sp.def.name}`, [sp], settings, tl, printed));
+    await writeFile(path.join(dir, musicxml), buildMusicXml(`${analysis.title} — ${sp.def.name}`, [sp], settings, tl, printed, analysis.given));
     await writeFile(path.join(dir, midi), buildMidi([sp], settings.bpm, tl));
     parts.push({ id: sp.def.id, name: sp.def.name, noteCount: sp.notes.length, musicxml, midi });
   }
   const full = { musicxml: 'sheets/full-score.musicxml', midi: 'sheets/full-score.mid' };
-  await writeFile(path.join(dir, full.musicxml), buildMusicXml(analysis.title, scoreParts, settings, tl, printed));
+  await writeFile(path.join(dir, full.musicxml), buildMusicXml(analysis.title, scoreParts, settings, tl, printed, analysis.given));
   await writeFile(path.join(dir, full.midi), buildMidi(scoreParts, settings.bpm, tl));
   return { parts, full, timelineOrigin: tl.origin };
 }

@@ -55,7 +55,10 @@ app.post<{ Body: { messages: ChatMessage[]; plan?: ProcessingPlan; fileName?: st
   }
 });
 
-app.get('/api/jobs', async () => jobs.list());
+app.get('/api/jobs', async () => {
+  await jobs.refresh();
+  return jobs.list();
+});
 
 app.get<{ Params: { id: string } }>('/api/jobs/:id', async (req, reply) => {
   const job = jobs.get(req.params.id);
@@ -108,6 +111,9 @@ app.post<{ Params: { id: string }; Body: ScoreSettings }>(
           keyFifths: { type: 'integer', minimum: -7, maximum: 7 },
           keyMode: { type: 'string', enum: ['major', 'minor'] },
           subdivision: { type: 'integer', enum: [2, 4, 6] },
+          swing: { type: 'boolean' },
+          shortBars: { type: 'array', maxItems: 50, items: { type: 'number', minimum: 0 } },
+          firstBar: { type: 'integer', minimum: 0, maximum: 999 },
         },
       },
     },

@@ -11,6 +11,8 @@ export interface Note {
   duration: number;
   /** 0..1 */
   velocity: number;
+  /** Copied from a printed score, not heard: always written. */
+  copied?: boolean;
 }
 
 export type Clef = 'treble' | 'bass';

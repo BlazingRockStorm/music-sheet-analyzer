@@ -22,6 +22,11 @@ export interface ScoreSettings {
   keyFifths: number;
   keyMode: KeyMode;
   subdivision?: 2 | 4 | 6;
+  /** Sixteenths played swung, written straight. */
+  swing?: boolean;
+  /** A time (s) inside each bar of only two beats. */
+  shortBars?: number[];
+  firstBar?: number;
 }
 
 export type TomId = 'tom_high' | 'tom_mid' | 'tom_floor';

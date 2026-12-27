@@ -23,7 +23,7 @@ const TAIL_SEC = 3;
 const VELOCITY = 0.7;
 /** The measured tempo is shown as a whole number when that moves no note further than this from the recording. */
 const MAX_SHIFT_SEC = 0.07;
-/** Notes under another at the same moment. The app keeps the loudest ones where a part has too many: keep the top line. */
+/** Notes under another at the same moment. */
 const LOWER_VELOCITY = 0.6;
 
 if (!process.argv[2]) {
@@ -63,7 +63,7 @@ for (const [name, notes] of Object.entries(labels.parts)) {
   for (const n of notes) top.set(n.start, Math.max(n.pitch, top.get(n.start) ?? 0));
   analysis.parts.push({
     id,
-    notes: notes.map((n) => ({ pitch: n.pitch, start: start + n.start * secondsPerBeat, duration: n.duration * secondsPerBeat, velocity: name === 'drums' || n.pitch === top.get(n.start) ? VELOCITY : LOWER_VELOCITY })),
+    notes: notes.map((n) => ({ pitch: n.pitch, start: start + n.start * secondsPerBeat, duration: n.duration * secondsPerBeat, velocity: name === 'drums' || n.pitch === top.get(n.start) ? VELOCITY : LOWER_VELOCITY, copied: true })),
   });
 }
 

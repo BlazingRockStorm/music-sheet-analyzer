@@ -168,6 +168,8 @@ function parseDrumMarks(lines: string[]): DrumMarks {
     plus: positions('plus'),
     plainOpen: bars('plain_open'),
     cups: bars('cup'),
+    ghosts: positions('ghost'),
+    circledOpen: bars('circled_open'),
     graceOpen: positions('grace_open'),
     silent: pieces('silent'),
     lengths: new Map(
