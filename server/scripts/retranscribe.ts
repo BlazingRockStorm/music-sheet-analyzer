@@ -9,6 +9,7 @@ import '../src/tfshim';
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { estimateAccuracy } from '../src/accuracy';
 import { decodeMono } from '../src/audio';
 import { transcribeDrums } from '../src/drums';
 import { detectKey } from '../src/analysis';
@@ -17,6 +18,7 @@ import { partKind, writeSheets, type Analysis } from '../src/pipeline';
 import { transcribePitched } from '../src/transcribe';
 
 const id = process.argv[2] ?? '';
+if (id.startsWith('score-')) throw new Error('This song is copied from its bandscore; transcribing it would replace the right notes.');
 const data = fileURLToPath(new URL('../../data/', import.meta.url));
 const dir = path.join(data, 'jobs', id);
 if (!id || !existsSync(path.join(dir, 'analysis.json'))) throw new Error('Usage: npx tsx scripts/retranscribe.ts <job id in data/jobs>');
@@ -27,11 +29,13 @@ const backup = path.join(data, 'jobs-backup', `${id}-revision-${job.result.revis
 if (!existsSync(backup)) for (const f of ['job.json', 'analysis.json', 'sheets']) cpSync(path.join(dir, f), path.join(backup, f), { recursive: true });
 
 const analysis: Analysis = { ...old, parts: [] };
+const heard: Parameters<typeof estimateAccuracy>[0] = [];
 for (const part of old.parts) {
   const def = PARTS.find((p) => p.id === part.id)!;
   const audio = await decodeMono(path.join(dir, job.result.stems.find((s: { id: string }) => s.id === part.id).file), 22050);
-  const notes = def.kind === 'drums' ? transcribeDrums(audio, { toms: job.plan.drumToms ?? [], cymbals: job.plan.drumCymbals ?? [] }) : await transcribePitched(audio, def, () => {});
+  const { notes, expected } = def.kind === 'drums' ? transcribeDrums(audio, { toms: job.plan.drumToms ?? [], cymbals: job.plan.drumCymbals ?? [] }) : await transcribePitched(audio, def, () => {});
   analysis.parts.push({ id: part.id, notes });
+  heard.push({ id: part.id, expected });
   console.log(`${def.name}: ${part.notes.length} → ${notes.length} notes`);
 }
 
@@ -40,8 +44,10 @@ if ((job.plan.keyFifths ?? null) === null) {
   const key = detectKey(analysis.parts.filter((p) => partKind(p.id) === 'pitched').flatMap((p) => p.notes));
   settings = { ...settings, keyFifths: key.fifths, keyMode: key.mode, keyName: key.name };
 }
+const accuracy = estimateAccuracy(heard);
 const outputs = await writeSheets(dir, analysis, settings);
-job.result = { ...job.result, ...outputs, settings, revision: job.result.revision + 1 };
+job.result = { ...job.result, ...outputs, settings, accuracy, revision: job.result.revision + 1 };
 writeFileSync(path.join(dir, 'analysis.json'), JSON.stringify(analysis));
 writeFileSync(path.join(dir, 'job.json'), JSON.stringify(job, null, 2));
+console.log('Estimated accuracy (%):', accuracy?.percent ?? 'unknown', accuracy?.parts ?? '');
 console.log(`${settings.bpm} BPM, ${settings.keyName}. Previous version: ${backup}`);

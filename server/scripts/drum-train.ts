@@ -27,6 +27,7 @@ import {
 } from '../src/drums';
 import { decodeMono } from '../src/audio';
 import { groupBars, listSongs } from './songs';
+import { addCounts, calibrate, expectedCounts, f1 as noteF1, LOWEST_CERTAINTY, type Calibration, type NoteCounts } from '../src/accuracy';
 import { listDrummerLoops, loadDrummerLoop, type DrummerLoop } from './drummer-loops';
 
 const KEY_CLASS: Record<number, ModelClass> = {
@@ -173,14 +174,72 @@ for (const c of MODEL_CLASSES) {
   console.log(`  onset coverage ${c.padEnd(6)} ${((100 * found) / total).toFixed(0)}% of ${total}`);
 }
 
-if (process.argv[2] === 'build') {
+/** What models hear in music by drummers and songs they were not trained on, per loop. */
+async function unseen() {
+  const GROUPS = 3;
+  const out: { loop: DrummerLoop; probs: number[][]; ex: Example[] }[] = [];
+  const hear = (list: DrummerLoop[], model: Omit<DrumModel, 'thresholds'>) => {
+    for (const loop of list) {
+      const ex = examplesByLoop.get(loop)!;
+      out.push({ loop, ex, probs: ex.map((e) => predictDrumClasses(e.x, { ...model, thresholds: {} as Record<ModelClass, number> })) });
+    }
+  };
+  for (let g = 0; g < GROUPS; g++) {
+    const isTest = (l: DrummerLoop) => drummers.indexOf(l.drummer) % GROUPS === g;
+    hear(loops.filter(isTest), await train(examplesOf(loops.filter((l) => !isTest(l)))));
+  }
+  hear(songLoops, await train(examplesOf(loops)));
+  return out;
+}
+
+async function calibrateDrums(thresholds: Record<ModelClass, number>): Promise<Record<ModelClass, Calibration>> {
+  const heard = await unseen();
+  const evidence = (list: typeof heard, c: ModelClass) => {
+    const ci = MODEL_CLASSES.indexOf(c);
+    const candidates: { certainty: number; right: boolean }[] = [];
+    let written = 0;
+    for (const { loop, ex, probs } of list) {
+      const truth = truthTimes(loop, c);
+      const used = new Set<number>();
+      written += truth.length;
+      ex.forEach((e, i) => {
+        if (probs[i][ci] < LOWEST_CERTAINTY) return;
+        const t = truth.findIndex((time, j) => !used.has(j) && Math.abs(time - e.time) <= LABEL_TOLERANCE);
+        if (t >= 0) used.add(t);
+        candidates.push({ certainty: probs[i][ci], right: t >= 0 });
+      });
+    }
+    return { candidates, written };
+  };
+  const of = (list: typeof heard) =>
+    Object.fromEntries(MODEL_CLASSES.map((c) => { const e = evidence(list, c); return [c, calibrate(e.candidates, e.written)]; })) as Record<ModelClass, Calibration>;
+  // Check: the songs' accuracy, estimated from the loops alone.
+  const isSong = (h: (typeof heard)[number]) => songLoops.includes(h.loop);
+  const fromLoops = of(heard.filter((h) => !isSong(h)));
+  const real: NoteCounts[] = [];
+  const estimated = MODEL_CLASSES.map((c) => {
+    const { candidates, written } = evidence(heard.filter(isSong), c);
+    const kept = candidates.filter((e) => e.certainty >= thresholds[c]);
+    real.push({ right: kept.filter((e) => e.right).length, found: kept.length, written });
+    return expectedCounts(candidates.map((e) => e.certainty), thresholds[c], fromLoops[c]);
+  });
+  const percent = (v: number) => `${(100 * v).toFixed(0)}%`;
+  console.log(`accuracy on unseen songs: estimated ${percent(noteF1(estimated.reduce(addCounts)))}, real ${percent(noteF1(real.reduce(addCounts)))}`);
+  return of(heard);
+}
+
+const MODEL_FILE = new URL('../src/drum-model.json', import.meta.url);
+if (process.argv[2] === 'calibrate') {
+  const model = JSON.parse(readFileSync(MODEL_FILE, 'utf8')) as DrumModel;
+  writeFileSync(MODEL_FILE, JSON.stringify({ ...model, calibration: await calibrateDrums(model.thresholds) }));
+} else if (process.argv[2] === 'build') {
   const model = await train(all);
   // Thresholds are set on the songs, since separated stems are what the app will hear, except for pieces they hardly use.
   const onLoops = tuneThresholds(model, examplesOf(loops), loops);
   const onSongs = tuneThresholds(model, songLoops.flatMap((l) => examplesByLoop.get(l)!), songLoops);
   const played = (c: ModelClass) => songLoops.reduce((n, l) => n + truthTimes(l, c).length, 0);
   const thresholds = Object.fromEntries(MODEL_CLASSES.map((c) => [c, played(c) >= 50 ? onSongs[c] : onLoops[c]])) as Record<ModelClass, number>;
-  writeFileSync(new URL('../src/drum-model.json', import.meta.url), JSON.stringify({ ...model, thresholds }));
+  writeFileSync(MODEL_FILE, JSON.stringify({ ...model, thresholds, calibration: await calibrateDrums(thresholds) }));
   console.log('thresholds', thresholds, '\nWrote src/drum-model.json');
 } else if (process.argv[2] === 'songs') {
   for (const withSongs of [false, true]) {

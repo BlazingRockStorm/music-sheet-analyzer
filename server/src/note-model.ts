@@ -1,4 +1,5 @@
 import * as tf from '@tensorflow/tfjs-node';
+import type { Calibration } from './accuracy';
 import { fft } from './dsp';
 import type { Note } from './parts';
 
@@ -15,6 +16,7 @@ export interface NoteModel {
   layers: { kernel: number[][]; bias: number[] }[];
   onsetThreshold: number;
   holdThreshold: number;
+  calibration?: Calibration;
 }
 
 /** Basic Pitch output: per frame 88 note then 88 onset activations, from A0 (MIDI 21). */

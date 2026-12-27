@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { deleteJob } from '../api';
-import { formatTime, overallProgress, STAGES } from '../format';
+import { accuracyHint, accuracyLabel, formatTime, overallProgress, STAGES } from '../format';
 import { useMixer } from '../useMixer';
 import { INSTRUMENTS, type Job } from '../types';
 import { Mixer } from './Mixer';
@@ -41,6 +41,11 @@ export function JobView({ job, onChange, onEdit, onDeleted }: Props) {
                 <span className="chip">{result.settings.bpm} BPM</span>
                 <span className="chip">{result.settings.keyName}</span>
                 <span className="chip">4/4</span>
+                {result.accuracy && (
+                  <span className="chip chip-accuracy" title={accuracyHint(result.accuracy)}>
+                    {accuracyLabel(result.accuracy)}
+                  </span>
+                )}
               </>
             ) : (
               <span className="chip">{job.fileName}</span>

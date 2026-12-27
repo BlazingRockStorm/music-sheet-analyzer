@@ -100,7 +100,7 @@ const stems = recording ? await recordedStems(recording.path) : await synthesize
 const key = detectKey(analysis.parts.filter((p) => p.id !== 'drums').flatMap((p) => p.notes));
 const settings = { bpm: tempo, beatOffset: start, keyFifths: key.fifths, keyMode: key.mode, keyName: key.name, subdivision: 4 as const };
 writeFileSync(join(jobDir, 'analysis.json'), JSON.stringify(analysis));
-const result: JobResult = { durationSec, stems, ...(await writeSheets(jobDir, analysis, settings)), detected: settings, settings, revision: Date.now() };
+const result: JobResult = { durationSec, stems, ...(await writeSheets(jobDir, analysis, settings)), detected: settings, settings, accuracy: { percent: 100, source: 'bandscore', parts: Object.fromEntries(analysis.parts.map((p) => [p.id, 100])) }, revision: Date.now() };
 const job: Job = { id, title, fileName: recording ? basename(recording.path) : 'score.txt', createdAt: new Date().toISOString(), status: 'done', stage: 'done', progress: 1, result };
 writeFileSync(join(jobDir, 'job.json'), JSON.stringify(job, null, 2));
 console.log(`${title}: ${durationSec.toFixed(0)} s, ${key.name}, ${result.parts.map((p) => `${p.name} ${p.noteCount}`).join(', ')}`);

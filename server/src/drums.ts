@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { fft, movingAverage, percentile } from './dsp';
+import { addCounts, expectedCounts, LOWEST_CERTAINTY, type Calibration, type NoteCounts } from './accuracy';
 import type { Note } from './parts';
 
 /** Drum kit pieces written to the sheet, with their General MIDI percussion keys. */
@@ -180,6 +181,7 @@ export interface DrumModel {
   /** Dense layers: kernel[input][output], ReLU between layers, sigmoid at the end. */
   layers: { kernel: number[][]; bias: number[] }[];
   thresholds: Record<ModelClass, number>;
+  calibration?: Record<ModelClass, Calibration>;
 }
 
 /** Probability per MODEL_CLASSES entry that the onset contains that class. */
@@ -307,11 +309,18 @@ export function decodeDrumHits(
   return hits.sort((a, b) => a.time - b.time);
 }
 
-export function transcribeDrums(audio: Float32Array, kit: DrumKit = UNKNOWN_KIT): Note[] {
-  return detectDrumHits(audio, kit).map((h) => ({
+export function transcribeDrums(audio: Float32Array, kit: DrumKit = UNKNOWN_KIT): { notes: Note[]; expected?: NoteCounts } {
+  const model = loadModel();
+  const onsets = onsetExamples(audio);
+  const probs = onsets.map((o) => predictDrumClasses(o.x, model));
+  const notes = decodeDrumHits(onsets, probs, model.thresholds, kit).map((h) => ({
     pitch: DRUM_PIECES.find((p) => p.id === h.piece)!.pitch,
     start: h.time,
     duration: 0.1,
     velocity: Math.max(0.2, Math.min(1, h.level)),
   }));
+  const { calibration, thresholds } = model;
+  if (!calibration) return { notes };
+  const expected = MODEL_CLASSES.map((c, ci) => expectedCounts(probs.map((p) => p[ci]).filter((p) => p >= LOWEST_CERTAINTY), thresholds[c], calibration[c]));
+  return { notes, expected: expected.reduce(addCounts) };
 }

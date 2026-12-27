@@ -75,6 +75,13 @@ export interface PartOutput {
   midi: string;
 }
 
+export interface Accuracy {
+  /** 0-100 */
+  percent: number;
+  source: 'estimate' | 'bandscore';
+  parts: Partial<Record<StemId, number>>;
+}
+
 export interface JobResult {
   durationSec: number;
   stems: StemInfo[];
@@ -83,6 +90,7 @@ export interface JobResult {
   timelineOrigin: number;
   detected: ScoreSettings & { keyName: string };
   settings: ScoreSettings & { keyName: string };
+  accuracy?: Accuracy;
   revision: number;
 }
 

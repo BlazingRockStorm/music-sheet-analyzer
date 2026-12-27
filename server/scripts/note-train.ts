@@ -3,10 +3,12 @@
  *
  *   npx tsx scripts/note-train.ts eval bass     # accuracy on bars the model was not trained on
  *   npx tsx scripts/note-train.ts build bass    # train on everything, update src/note-models.json
+ *   npx tsx scripts/note-train.ts calibrate bass # only renew what the app's accuracy estimate is based on
  */
 import '../src/tfshim';
 import * as tf from '@tensorflow/tfjs-node';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { addCounts as add, calibrate, expectedCounts, f1, LOWEST_CERTAINTY, type NoteCounts as Counts } from '../src/accuracy';
 import { decodeMono } from '../src/audio';
 import { decodeNotes, FEATURES, frameTime, NOTE_RANGES, noteFeatures, noteInputs, notePosteriors, type NoteInputs, type NoteModel, type TrainedPart } from '../src/note-model';
 import type { Note } from '../src/parts';
@@ -23,8 +25,8 @@ const TRANSPOSITIONS = [0, -3, 3];
 const ONSET_SHAPE: [number, number][] = [[-2, 0.3], [-1, 0.8], [0, 1], [1, 0.8], [2, 0.3]];
 
 const [mode, id] = process.argv.slice(2) as [string, TrainedPart];
-if (!['eval', 'build'].includes(mode) || !NOTE_RANGES[id]) {
-  console.error(`Usage: npx tsx scripts/note-train.ts eval|build ${Object.keys(NOTE_RANGES).join('|')}`);
+if (!['eval', 'build', 'calibrate'].includes(mode) || !NOTE_RANGES[id]) {
+  console.error(`Usage: npx tsx scripts/note-train.ts eval|build|calibrate ${Object.keys(NOTE_RANGES).join('|')}`);
   process.exit(1);
 }
 const range = NOTE_RANGES[id];
@@ -147,23 +149,19 @@ async function train(takes: Take[], use: (group: number) => boolean): Promise<Un
   return { mean: mean.map(round), std: std.map(round), layers };
 }
 
-interface Counts {
-  right: number;
-  found: number;
-  written: number;
-}
-const f1 = (c: Counts) => (2 * c.right) / (c.found + c.written || 1);
-const add = (a: Counts, b: Counts): Counts => ({ right: a.right + b.right, found: a.found + b.found, written: a.written + b.written });
 const NONE: Counts = { right: 0, found: 0, written: 0 };
 
 /** A note counts when its pitch is right and it starts within 50 ms. */
-function compare(found: Note[], written: LabelledNote[]): Counts {
+function compare(found: Note[], written: LabelledNote[]): Counts & { rightNotes: Set<Note> } {
   const used = new Set<LabelledNote>();
+  const rightNotes = new Set<Note>();
   for (const n of found) {
     const match = written.find((w) => !used.has(w) && w.pitch === n.pitch && Math.abs(w.time - n.start) <= 0.05);
-    if (match) used.add(match);
+    if (!match) continue;
+    used.add(match);
+    rightNotes.add(n);
   }
-  return { right: used.size, found: found.length, written: written.length };
+  return { right: used.size, found: found.length, written: written.length, rightNotes };
 }
 
 function score(take: Take, notes: Note[], use: (group: number) => boolean): Counts {
@@ -216,6 +214,16 @@ function pickThreshold(name: string, options: number[], scoreAt: (t: number) => 
   return options[scores.findIndex((v) => v >= Math.max(...scores) - 0.015)];
 }
 
+/** How certain the models are of each candidate in unseen bars, and whether it is a note, per fold. */
+function certainty(heard: HeldOut[], onsetThreshold: number, holdThreshold: number) {
+  return heard.map(({ take, fold, posteriors }) => {
+    const notes = decodeNotes(posteriors, range, { onsetThreshold: LOWEST_CERTAINTY, holdThreshold }).filter((n) => take.group(n.start) === fold);
+    const { rightNotes, written } = compare(notes, take.notes.filter((n) => take.group(n.time) === fold));
+    const kept = compare(notes.filter((n) => n.velocity >= onsetThreshold), take.notes.filter((n) => take.group(n.time) === fold));
+    return { candidates: notes.map((n) => ({ certainty: n.velocity, right: rightNotes.has(n) })), written, real: f1(kept) };
+  });
+}
+
 const takes = await loadTakes();
 if (!takes.length) throw new Error(`No song in training_data has an aligned "${SCORE_PART[id]}" part and stems in the app.`);
 const heard = await heldOut(takes);
@@ -224,8 +232,18 @@ const holdThreshold = pickThreshold('hold', [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5
 const total = noteScore(heard, onsetThreshold);
 const percent = (v: number) => `${(100 * v).toFixed(0)}%`;
 console.log(`${id}: bars not trained on: precision ${percent(total.right / total.found)}, recall ${percent(total.right / total.written)}, F1 ${percent(f1(total))}`);
+const folds = certainty(heard, onsetThreshold, holdThreshold);
+const calibrationOf = (list: typeof folds) => calibrate(list.flatMap((f) => f.candidates), list.reduce((n, f) => n + f.written, 0));
+const calibration = calibrationOf(folds);
+console.log(`${id}: accuracy estimated from the other bars / real, per fold: ${folds
+  .map((f) => `${percent(f1(expectedCounts(f.candidates.map((c) => c.certainty), onsetThreshold, calibrationOf(folds.filter((o) => o !== f)))))} / ${percent(f.real)}`)
+  .join('  ')}`);
+if (mode === 'calibrate') {
+  const models = JSON.parse(readFileSync(MODELS, 'utf8'));
+  writeFileSync(MODELS, JSON.stringify({ ...models, [id]: { ...models[id], calibration } }) + '\n');
+}
 if (mode === 'build') {
-  const model: NoteModel = { ...(await train(takes, () => true)), onsetThreshold, holdThreshold };
+  const model: NoteModel = { ...(await train(takes, () => true)), onsetThreshold, holdThreshold, calibration };
   const models = existsSync(MODELS) ? JSON.parse(readFileSync(MODELS, 'utf8')) : {};
   writeFileSync(MODELS, JSON.stringify({ ...models, [id]: model }) + '\n');
   console.log(`${id}: onset ${onsetThreshold}, hold ${holdThreshold}, wrote src/note-models.json`);

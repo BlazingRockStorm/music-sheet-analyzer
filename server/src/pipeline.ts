@@ -3,6 +3,7 @@ import path from 'node:path';
 import { ANALYSIS_SR, decodeStereo, encodeMp3, rms, toAnalysisMono, type Stereo } from './audio';
 import { detectKey, estimateTempo, keyFromFifths } from './analysis';
 import { MAX_DURATION_SEC } from './config';
+import { estimateAccuracy, type Accuracy, type NoteCounts } from './accuracy';
 import { transcribeDrums } from './drums';
 import { buildMidi } from './midi';
 import { audioKey, chordalShare, resolveLineup, type OutputPart } from './lineup';
@@ -49,6 +50,8 @@ export interface JobResult {
   timelineOrigin: number;
   detected: ScoreSettings & { keyName: string };
   settings: ScoreSettings & { keyName: string };
+  /** How much of the sheets is probably right; absent when nothing could be estimated. */
+  accuracy?: Accuracy;
   /** Bumped whenever sheet files are regenerated, for cache busting. */
   revision: number;
 }
@@ -78,18 +81,23 @@ export async function processSong(dir: string, inputPath: string, title: string,
 
   report('transcribing', 0);
   const analysis: Analysis = { title, parts: [] };
+  const expected = new Map<PartId, NoteCounts | undefined>();
   const wanted = (id: PartId) => plan.instruments.length === 0 || plan.instruments.includes(id);
   const toTranscribe = tracks.filter((o) => o.transcribe && monoByAudio.has(audioKey(o)) && wanted(o.def.id));
   for (const [i, output] of toTranscribe.entries()) {
     const audio = monoByAudio.get(audioKey(output))!;
-    const notes =
+    const heard =
       output.def.kind === 'drums'
         ? transcribeDrums(audio, { toms: plan.drumToms, cymbals: plan.drumCymbals })
         : await transcribePitched(audio, output.def, (f) => report('transcribing', (i + f) / toTranscribe.length));
-    analysis.parts.push({ id: output.def.id, notes });
+    analysis.parts.push({ id: output.def.id, notes: heard.notes });
+    expected.set(output.def.id, heard.expected);
     report('transcribing', (i + 1) / toTranscribe.length);
   }
-  swapGuitarsIfNeeded(tracks, analysis, stemInfos);
+  if (swapGuitarsIfNeeded(tracks, analysis, stemInfos)) {
+    const lead = expected.get('lead_guitar');
+    expected.set('lead_guitar', expected.get('rhythm_guitar')).set('rhythm_guitar', lead);
+  }
   await writeFile(path.join(dir, 'analysis.json'), JSON.stringify(analysis));
 
   report('scoring', 0);
@@ -112,7 +120,7 @@ export async function processSong(dir: string, inputPath: string, title: string,
 
   const outputs = await writeSheets(dir, analysis, settings);
   report('done', 1);
-  return { durationSec, stems: stemInfos, ...outputs, detected, settings, revision: 1 };
+  return { durationSec, stems: stemInfos, ...outputs, detected, settings, accuracy: estimateAccuracy([...expected].map(([id, e]) => ({ id, expected: e }))), revision: 1 };
 }
 
 export function peaks([l, r]: Stereo, buckets = 1000): number[] {
@@ -134,11 +142,11 @@ export const partKind = (id: PartId) => PARTS.find((p) => p.id === id)?.kind;
  * The stereo split assumes the lead guitar sits in the centre. If the centre part turns out to be the one playing
  * chords, the mix is the other way round: swap the two parts' notes and audio.
  */
-function swapGuitarsIfNeeded(tracks: OutputPart[], analysis: Analysis, stemInfos: StemInfo[]) {
-  if (!tracks.some((t) => t.split)) return;
+function swapGuitarsIfNeeded(tracks: OutputPart[], analysis: Analysis, stemInfos: StemInfo[]): boolean {
+  if (!tracks.some((t) => t.split)) return false;
   const lead = analysis.parts.find((p) => p.id === 'lead_guitar');
   const rhythm = analysis.parts.find((p) => p.id === 'rhythm_guitar');
-  if (!lead || !rhythm || chordalShare(lead.notes) <= chordalShare(rhythm.notes) + 0.1) return;
+  if (!lead || !rhythm || chordalShare(lead.notes) <= chordalShare(rhythm.notes) + 0.1) return false;
   [lead.notes, rhythm.notes] = [rhythm.notes, lead.notes];
   const leadStem = stemInfos.find((s) => s.id === 'lead_guitar');
   const rhythmStem = stemInfos.find((s) => s.id === 'rhythm_guitar');
@@ -147,6 +155,7 @@ function swapGuitarsIfNeeded(tracks: OutputPart[], analysis: Analysis, stemInfos
     [leadStem.peaks, rhythmStem.peaks] = [rhythmStem.peaks, leadStem.peaks];
     [leadStem.levelDb, rhythmStem.levelDb] = [rhythmStem.levelDb, leadStem.levelDb];
   }
+  return true;
 }
 
 function sumStereo(parts: Stereo[]): Stereo {

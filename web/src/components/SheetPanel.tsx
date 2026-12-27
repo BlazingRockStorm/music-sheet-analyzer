@@ -1,6 +1,7 @@
 import { CursorType, OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { fileUrl, rescoreJob } from '../api';
+import { accuracyHint } from '../format';
 import { moveCursorTo } from '../followCursor';
 import { drawPrintedMarks, readPrintedMarks } from '../printedMarks';
 import type { Mixer } from '../useMixer';
@@ -41,6 +42,12 @@ export function SheetPanel({ job, mixer, onChange }: Props) {
           {result.parts.map((p) => (
             <button key={p.id} type="button" role="tab" aria-selected={tab === p.id} className={`tab ${tab === p.id ? 'active' : ''}`} onClick={() => setTab(p.id)}>
               {p.name}
+              {result.accuracy?.parts[p.id] !== undefined && (
+                <span className="tab-accuracy" title={accuracyHint(result.accuracy)}>
+                  {result.accuracy.source === 'estimate' && '≈'}
+                  {result.accuracy.parts[p.id]}%
+                </span>
+              )}
             </button>
           ))}
           <button type="button" role="tab" aria-selected={tab === FULL_SCORE} className={`tab ${tab === FULL_SCORE ? 'active' : ''}`} onClick={() => setTab(FULL_SCORE)}>

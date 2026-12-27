@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { addPitchBendsToNoteEvents, BasicPitch, noteFramesToTime, outputToNotesPoly } from '@spotify/basic-pitch';
 import { decodeNotes, NOTE_RANGES, noteInputs, notePosteriors, type Activations, type NoteModel, type TrainedPart } from './note-model';
+import { expectedCounts, LOWEST_CERTAINTY, type NoteCounts } from './accuracy';
 import type { Note, PartDef } from './parts';
 
 let basicPitch: BasicPitch | undefined;
@@ -127,13 +128,17 @@ function packActivations(frames: number[][], onsets: number[][]): Activations {
 }
 
 /** Polyphonic transcription of 22.05 kHz mono audio. */
-export async function transcribePitched(audio: Float32Array, part: PartDef, onProgress: (f: number) => void): Promise<Note[]> {
+export async function transcribePitched(audio: Float32Array, part: PartDef, onProgress: (f: number) => void): Promise<{ notes: Note[]; expected?: NoteCounts }> {
   const { frames, onsets, contours } = await listen(audio, (p) => onProgress(0.8 * p));
   const trained = trainedModel(part);
   if (trained) {
     const posteriors = notePosteriors(noteInputs(audio, packActivations(frames, onsets)), trained.model, trained.range);
     onProgress(1);
-    return decodeNotes(posteriors, trained.range, trained.model);
+    const { model, range } = trained;
+    const notes = decodeNotes(posteriors, range, model);
+    if (!model.calibration) return { notes };
+    const candidates = decodeNotes(posteriors, range, { ...model, onsetThreshold: LOWEST_CERTAINTY });
+    return { notes, expected: expectedCounts(candidates.map((n) => n.velocity), model.onsetThreshold, model.calibration) };
   }
 
   const events = decodeNotesWindowed(frames, onsets, part);
@@ -144,5 +149,5 @@ export async function transcribePitched(audio: Float32Array, part: PartDef, onPr
     duration: n.durationSeconds,
     velocity: Math.min(1, n.amplitude),
   }));
-  return part.removeOvertones ? removeOvertones(notes) : notes;
+  return { notes: part.removeOvertones ? removeOvertones(notes) : notes };
 }

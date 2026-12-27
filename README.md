@@ -69,12 +69,18 @@ mixed on top of each other in the centre can't be separated this way.
 network (multi-label, so kick + hi-hat on the same beat both count). Toms are one class and are split into high / mid /
 floor by pitch within the song. The network is trained by `scripts/drum-train.ts` on real acoustic drum recordings with
 ground truth: the "Drummer" Apple Loops that ship with GarageBand/Logic embed the performance as MIDI. Scored on drummers
-held out from training (F1): kick 0.80, snare 0.70, hi-hat 0.54, ride 0.36, toms 0.27; crashes are only written when the
-classifier is very confident. Retraining needs those loops installed (`/Library/Audio/Apple Loops/Apple/13 Drummer`).
+held out from training (F1): kick 0.80, snare 0.70, hi-hat 0.54, ride 0.36, toms 0.27. Retraining needs those loops installed (`/Library/Audio/Apple Loops/Apple/13 Drummer`).
 
 Telling the app the **drum kit** (which toms, which cymbals) helps: toms are then clustered into exactly that many drums
 by pitch (correct drum 29% → 43–47% on the loops), and hi-hat/ride detections become the cymbal the drummer has
 (F1 hi-hat 0.52 → 0.56, ride 0.33 → 0.39).
+
+**Accuracy estimate.** Every processed song gets an estimated accuracy, overall and per instrument (F1: wrong and missed
+notes both count; right pitch, start within 50 ms). It turns the models' certainty into the share of notes that are
+right, as counted on music with a known score that the models were not trained on. Check on the drums of a song the model had
+never heard: estimated 52%, real 51%. The pitched parts are calibrated on one song only, so theirs is probably too high for
+other songs; parts without a trained model (piano, other) get none. Sheets copied from a bandscore show 100%. Renew with
+`note-train.ts calibrate <part>` and `drum-train.ts calibrate` (`build` does it too).
 
 **Tempo.** Onset autocorrelation picks the beat period, refined against the whole song's beat grid. Slow songs with
 steady eighth notes often autocorrelate at double tempo, so the half tempo is checked: with beats anchored on the kick,
