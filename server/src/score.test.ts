@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { detectKey, estimateTempo, keyFromFifths } from './analysis';
 import { PARTS, type Note } from './parts';
+import { drumBarXml, drumRhythm, notateDrums, type DrumMarks, type DrumPiece } from './drum-notation';
 import { buildMusicXml, makeTimeline, splitDuration, staffEvents, type ScoreSettings } from './score';
 
 const piano = PARTS.find((p) => p.id === 'piano')!;
@@ -139,4 +140,24 @@ test('drum notation follows the standard kit key: hands stem up, feet stem down'
   assert.deepEqual(written, ['A5x:up', 'G5x:up', 'F5x:up', 'E5:up', 'D5:up', 'C5:up', 'A4:up', 'F4:down']);
   assert.match(xml, /<backup><duration>16<\/duration><\/backup>/);
   assert.match(xml, /<note print-object="no"><rest/);
+});
+
+test('a printed drum bar keeps its hi-hat signs, rests, beams and ties', () => {
+  const marks: DrumMarks = {
+    plainHats: new Set(), held: new Set(), long: new Set(), doubleBars: new Set(),
+    fermatas: new Set(), alternatives: new Set(), noAccent: new Map(), flams: new Map(), tacet: new Map([[1, [{ piece: 'S', at: 7 }]]]),
+  };
+  const hits = (text: string) => text.split(' ').map((t) => ({ piece: t.replace(/\d+/, '') as DrumPiece, at: Number(/\d+/.exec(t)![0]) }));
+  const bar = hits('C0 HO2 HC4 S4 HO6 HC8 HO14 K0 K10');
+  const [first] = notateDrums([{ number: 1, pass: 1, hits: bar }, { number: 2, pass: 1, hits: bar }], marks);
+
+  const feet = drumRhythm(first.notes.filter((n) => n.piece === 'K')).map((i) => `${i.notes.length ? 'n' : 'r'}${i.at}:${i.length}`);
+  assert.deepEqual(feet, ['n0:4', 'r4:4', 'r8:2', 'n10:2', 'r12:4']);
+  const hands = drumRhythm(first.notes.filter((n) => n.piece !== 'K')).map((i) => `${i.at}:${i.length}:${i.beams?.join('+') ?? ''}`);
+  assert.deepEqual(hands, ['0:2:begin', '2:2:end', '4:2:begin', '6:1:continue+begin', '7:1:end+end', '8:4:', '12:2:', '14:2:']);
+  const hats = first.notes.filter((n) => n.sign).map((n) => `${n.at}${n.sign}${n.tieFrom ?? ''}`);
+  assert.deepEqual(hats, ['2otrue', '4+', '6otrue', '8+', '14o']); // the next bar starts with a crash: nothing to tie to
+  assert.equal(first.notes.find((n) => n.at === 7)?.tacet, true);
+
+  assert.match(drumBarXml(first), /<unpitched><display-step>B<\/display-step><display-octave>3<\/display-octave>.*?<notehead filled="no">diamond<\/notehead>.*?<accent/);
 });

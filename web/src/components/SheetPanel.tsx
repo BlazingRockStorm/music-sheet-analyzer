@@ -1,6 +1,8 @@
 import { CursorType, OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { fileUrl, rescoreJob } from '../api';
+import { moveCursorTo } from '../followCursor';
+import { drawPrintedMarks, readPrintedMarks } from '../printedMarks';
 import type { Mixer } from '../useMixer';
 import type { Job, KeyMode, ScoreSettings } from '../types';
 
@@ -123,7 +125,21 @@ function SheetViewer({ url, zoom, follow, mixer, origin, bpm }: { url: string; z
         const res = await fetch(url);
         if (!res.ok) throw new Error(`Could not load sheet (${res.status})`);
         const xml = await res.text();
-        await osmd.load(xml);
+        const printed = readPrintedMarks(xml);
+        if (printed.marks) {
+          const marks = printed.marks;
+          // Empty bars are printed one by one, not merged into one long rest.
+          osmd.setOptions({ autoGenerateMultipleRestMeasuresFromRestMeasures: false });
+          // A single printed part carries its own beams; other parts still need them made.
+          if (!xml.includes('<score-part id="P2"')) osmd.setOptions({ autoBeam: false });
+          // OSMD renders again by itself when the window is resized, which clears our marks.
+          const render = osmd.render.bind(osmd);
+          osmd.render = () => {
+            render();
+            drawPrintedMarks(osmd, marks);
+          };
+        }
+        await osmd.load(printed.xml);
         // Let the loading state paint before the (synchronous, possibly slow) layout.
         await new Promise((r) => setTimeout(r, 30));
         if (cancelled) return;
@@ -171,15 +187,7 @@ function SheetViewer({ url, zoom, follow, mixer, origin, bpm }: { url: string; z
       const target = (mixer.getTime() - origin) / measureSec;
       if (Math.abs(target - lastTarget) < 0.01) return;
       lastTarget = target;
-      const position = () => cursor.Iterator.CurrentEnrolledTimestamp.RealValue;
-      if (position() > target + 1e-6) cursor.reset();
-      while (!cursor.Iterator.EndReached) {
-        cursor.next();
-        if (cursor.Iterator.EndReached || position() > target + 1e-6) {
-          cursor.previous();
-          break;
-        }
-      }
+      moveCursorTo(cursor, target);
       if (mixer.playing) scrollIntoView(scrollRef.current, cursor.cursorElement);
     };
     sync();

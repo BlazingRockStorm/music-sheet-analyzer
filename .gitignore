@@ -7,3 +7,8 @@ models/*.part
 .scratch/
 .dev.log
 .env
+
+# Copyrighted scores and audio: only the README and template are tracked
+training_data/*
+!training_data/README.md
+!training_data/_template/

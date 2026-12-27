@@ -1,0 +1,116 @@
+# Training data
+
+Mỗi bài hát là một thư mục, đặt tên theo `nghe-si--ten-bai` để không trùng khi nhiều nghệ sĩ có bài cùng tên.
+
+```
+training_data/
+  nghe-si--ten-bai/
+    info.json         tên bài, nghệ sĩ, nguồn nhạc
+    bandscore/        ảnh bandscore, mỗi trang một ảnh, đánh số theo thứ tự
+      01.jpg
+      02.jpg
+```
+
+Thêm bài mới:
+
+```sh
+cp -R training_data/_template training_data/nghe-si--ten-bai
+```
+
+## info.json
+
+| Trường | Ý nghĩa |
+|---|---|
+| `title` | Tên bài hát |
+| `artist` | Tên nghệ sĩ |
+| `sources` | Nguồn nhạc, cần ít nhất một; đúng phiên bản (studio/live) mà bandscore chép lại |
+| `sources.spotify`, `sources.youtubeMusic` | Link bài hát |
+| `sources.local` | Tên file audio trong thư mục bài, ví dụ `audio.mp3` |
+
+## Ảnh bandscore
+
+- Định dạng `.heic`, `.jpg` hoặc `.png`, đủ mọi trang, tên file xếp theo thứ tự trang (giữ tên `IMG_xxxx` của điện thoại cũng được).
+- Chụp thẳng, đủ sáng, thấy rõ từng dòng kẻ và số tab; ảnh scan là tốt nhất.
+
+## Audio
+
+Link Spotify/YouTube Music xác định đúng bản thu. Bước train đọc file ở `sources.local` (`.mp3`, `.flac`, `.wav`, `.m4a`).
+
+Git bỏ qua mọi thứ ở đây trừ README và `_template`, vì bandscore và nhạc có bản quyền.
+
+## score.txt: bản chép của bandscore
+
+Bản chép tay từ ảnh, là nguồn để sinh nhãn train. Sửa xong thì chạy lại:
+
+```sh
+cd server
+npx tsx scripts/score-compile.ts ../training_data/nghe-si--ten-bai
+```
+
+Script báo lỗi nếu có ô nhịp không đủ độ dài, trải các đoạn D.S./Coda theo thứ tự chơi thật, rồi ghi `labels.json` (nhãn) và `score.mid` (để nghe kiểm tra).
+
+Đơn vị là nốt móc kép: một ô 4/4 dài 16, token không ghi `:` thì dài 2 (móc đơn).
+
+| Cú pháp | Ý nghĩa |
+|---|---|
+| `[song]` `play:` | Thứ tự chơi các ô, ví dụ `1-62 11-17 63-71` |
+| `[uncertain]` | `phần ô: lý do`, những ô chưa chắc; nốt trong đó mang cờ `uncertain` |
+| `11: ...` | Nội dung ô 11 |
+| `11@2: ...` | Bản dùng từ lần chơi thứ hai trở đi ("2x" trong sách) |
+| `45-48 = 11-14` | Chép lại các ô khác; `= guitar1:10` chép từ phần khác |
+| `A3` (bass) | Dây A, phím 3 |
+| `5-3` (guitar) | Dây 5, phím 3; `3-h5` bồi âm, `3-14^2` bend lên 2 nửa cung, `+` thêm quãng tám dưới |
+| `F#4` (keyboard, vocal) | Tên nốt |
+| `C4,E4:4` | Hợp âm, dài 4 |
+| `r`, `x`, `/`, `~` | Lặng, nốt chết, đánh lại hợp âm trước, nối tiếp nốt trước |
+| `&` | Hai bè trong cùng một ô |
+| `def C5 = 5-3,4-5` | Đặt tên cho thế bấm |
+| `K:0,4 S:4,12` (drums) | Vị trí gõ trong ô; `q` = mỗi phách, `e` = mỗi móc đơn |
+
+Ký hiệu trống: `K` kick, `S` snare, `HC` hi-hat đóng, `HO` hi-hat mở, `H` `T` `F` tom cao, giữa, trầm, `C` crash, `R` ride. Ở ô chép lại, `+S:7` thêm và `-HO:14` bớt.
+
+Mục `[drum_marks]` ghi những ký hiệu in trên khuông trống mà vị trí gõ không nói lên được. Độ dài nốt, dấu lặng, vạch nối đuôi, `+`/`o` và dấu nối o→+ được suy ra tự động. Ô in dấu lặp `٪` thì chép đủ nốt (`13 = 12`).
+
+| Dòng | Nghĩa |
+|---|---|
+| `plain_hats: 7-9` | Hi-hat đóng in `x` trơn, không có `+` |
+| `held: 4` | Crash đầu ô nối từ ô trước, không gõ lại |
+| `long: 3` | Cymbal ngân dài, in hình thoi trong vòng tròn |
+| `no_accent: 36 37@0,4` | Crash không có dấu nhấn |
+| `flam: 38@12` | Snare có nốt láy |
+| `tacet: 11@S7` | Nốt trong ngoặc, "1×tacet" |
+| `2x: 14` | Ô có bản "2× ( )" |
+| `double_bar`, `fermata` | Vạch đôi cuối ô, dấu ngân |
+
+## Mẫu train của một bài
+
+| Vai trò | File |
+|---|---|
+| Đầu vào | file audio ở `sources.local`, ví dụ `input.mp3` |
+| Bản nhạc gốc để đối chiếu | ảnh trong `bandscore/` |
+| Đầu ra chuẩn | `aligned.json`: nốt của từng nhạc cụ theo giây trong audio, chép từ ảnh qua `score.txt` |
+
+Nốt có cờ `uncertain` là chỗ ảnh mờ, nên bỏ qua hoặc giảm trọng số khi train.
+
+## Khớp bản chép với bản thu
+
+Cần `labels.json` (bước trên) và file audio ghi ở `sources.local`:
+
+```sh
+cd server
+npx tsx scripts/score-align.ts ../training_data/nghe-si--ten-bai
+```
+
+- `aligned.json`: thời điểm từng phách và từng nốt tính bằng giây, chỉ gồm những chỗ khớp đủ tin cậy. Nếu cả bài thu theo click, `steady` ghi tempo thật và giây bắt đầu ô 1.
+- `check.mp3`: tai trái là bản thu, tai phải là bản chép đặt đúng thời điểm đã khớp. Hai tai lệch nhau là khớp sai.
+
+Lệnh cũng in ra tempo thật, độ lệch tông, đoạn nào của bản thu không có trong sách và ô nào của sách không có trong bản thu.
+
+## Chơi thử bản chép trong app
+
+```sh
+cd server
+npx tsx scripts/score-to-job.ts ../training_data/nghe-si--ten-bai
+```
+
+Lệnh tạo một bài tên `<tên bài> (bandscore)` trong app, có sheet từng phần. Nếu đã khớp với bản thu (bước trên) và bản thu giữ một tempo, app phát chính bản thu, tách thành từng nhạc cụ; nếu chưa thì phát tiếng tổng hợp. Khởi động lại server để bài hiện ra. Chạy lại lệnh sẽ thay bài cũ.

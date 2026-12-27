@@ -1,3 +1,4 @@
+import { drumBarXml, type DrumBar } from './drum-notation';
 import type { Clef, Note, PartDef, StaffDef } from './parts';
 
 export interface ScoreSettings {
@@ -13,6 +14,11 @@ export interface ScoreSettings {
 export interface ScorePart {
   def: PartDef;
   notes: Note[];
+}
+
+/** Copied from a printed score: its bar numbers and drum staff, one entry per measure of the sheet. */
+export interface PrintedBars {
+  drums: DrumBar[];
 }
 
 /** Grid resolution: MusicXML divisions per quarter note (16th-note grid). */
@@ -226,11 +232,11 @@ function staffMeasureXml(events: Event[], measureStart: number, ctx: MeasureCtx)
   return xml;
 }
 
-export function buildMusicXml(title: string, parts: ScorePart[], settings: ScoreSettings, tl = makeTimeline(settings, parts)): string {
+export function buildMusicXml(title: string, parts: ScorePart[], settings: ScoreSettings, tl = makeTimeline(settings, parts), printed?: PrintedBars): string {
   const layersByPart = parts.map((p) => layersOf(p.def));
   const eventsByPart = parts.map((p, pi) => layersByPart[pi].map((l) => staffEvents(p, l.staff, tl, l.only)));
   const lastTick = Math.max(0, ...eventsByPart.flat(2).map((e) => e.end));
-  const measureCount = Math.max(1, Math.ceil(lastTick / MEASURE));
+  const measureCount = printed?.drums.length ?? Math.max(1, Math.ceil(lastTick / MEASURE));
 
   const partList = parts
     .map((p, i) => {
@@ -245,24 +251,28 @@ export function buildMusicXml(title: string, parts: ScorePart[], settings: Score
       const staves = p.def.staves;
       let xml = `<part id="P${pi + 1}">`;
       for (let m = 0; m < measureCount; m++) {
-        xml += `<measure number="${m + 1}">`;
+        const printedBar = printed?.drums[m];
+        const printedDrums = p.def.kind === 'drums' ? printedBar : undefined;
+        xml += `<measure number="${printedBar?.number ?? m + 1}">`;
         if (m === 0) {
           const isDrums = p.def.kind === 'drums';
           const key = isDrums ? '' : `<key><fifths>${settings.keyFifths}</fifths><mode>${settings.keyMode}</mode></key>`;
           const stavesXml = staves.length > 1 ? `<staves>${staves.length}</staves>` : '';
-          const clefs = staves.map((s, si) => clefXml(s.clef, si + 1)).join('');
+          const clefs = staves.map((s, si) => clefXml(printedDrums ? 'bass' : s.clef, si + 1)).join('');
           const transpose = p.def.writtenOctaveShift
             ? `<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>${-p.def.writtenOctaveShift}</octave-change></transpose>`
             : '';
-          xml += `<attributes><divisions>${DIVISIONS}</divisions>${key}<time><beats>4</beats><beat-type>4</beat-type></time>${stavesXml}${clefs}${transpose}</attributes>`;
+          xml += `<attributes><divisions>${DIVISIONS}</divisions>${key}<time${printedDrums ? ' symbol="common"' : ''}><beats>4</beats><beat-type>4</beat-type></time>${stavesXml}${clefs}${transpose}</attributes>`;
           if (pi === 0) {
             xml += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${settings.bpm}</per-minute></metronome></direction-type><sound tempo="${settings.bpm}"/></direction>`;
           }
         }
-        layersByPart[pi].forEach((layer, li) => {
+        if (printedDrums) xml += drumBarXml(printedDrums);
+        else layersByPart[pi].forEach((layer, li) => {
           if (li > 0) xml += `<backup><duration>${MEASURE}</duration></backup>`;
           xml += staffMeasureXml(eventsByPart[pi][li], m * MEASURE, { part: p, keyFifths: settings.keyFifths, layer });
         });
+        if (printedBar?.doubleBar) xml += `<barline location="right"><bar-style>light-light</bar-style></barline>`;
         if (m === measureCount - 1) xml += `<barline location="right"><bar-style>light-heavy</bar-style></barline>`;
         xml += `</measure>`;
       }

@@ -26,8 +26,8 @@ export interface Mixer {
 const MAX_DRIFT_SEC = 0.06;
 
 /**
- * Plays all stems in sync with one <audio> element per stem. Streaming elements keep memory low
- * (decoded buffers for 6 stems of a long song would take ~1 GB); drift is corrected periodically.
+ * Plays all stems in sync with one <audio> element per stem. The elements decode as they play, which
+ * keeps memory low (decoded buffers for 6 stems of a long song would take ~1 GB); drift is corrected periodically.
  */
 export function useMixer(job: Job): Mixer {
   const stems = job.result?.stems ?? [];
@@ -40,11 +40,24 @@ export function useMixer(job: Job): Mixer {
 
   const stemKey = stems.map((s) => s.file).join('|');
   useEffect(() => {
+    const abort = new AbortController();
+    const urls: string[] = [];
     const els = stems.map((s) => {
       const el = new Audio();
       el.preload = 'auto';
-      el.src = fileUrl(job, s.file);
       el.addEventListener('canplay', () => setReadyCount((n) => n + 1), { once: true });
+      // Load the whole file first: six streaming elements hold all the connections a browser allows per server,
+      // and the sheet and every seek would wait for them.
+      fetch(fileUrl(job, s.file), { signal: abort.signal })
+        .then((res) => (res.ok ? res.blob() : Promise.reject(new Error(`Could not load ${s.file} (${res.status})`))))
+        .then((blob) => {
+          if (abort.signal.aborted) return;
+          el.src = URL.createObjectURL(blob);
+          urls.push(el.src);
+        })
+        .catch((err) => {
+          if (!abort.signal.aborted) console.error(err);
+        });
       return el;
     });
     elements.current = els;
@@ -54,11 +67,13 @@ export function useMixer(job: Job): Mixer {
       setPlaying(false);
     });
     return () => {
+      abort.abort();
       els.forEach((el) => {
         el.pause();
         el.removeAttribute('src');
         el.load();
       });
+      urls.forEach((url) => URL.revokeObjectURL(url));
       elements.current = [];
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -8,7 +8,8 @@ import { buildMidi } from './midi';
 import { audioKey, chordalShare, resolveLineup, type OutputPart } from './lineup';
 import { PARTS, type Note, type PartId } from './parts';
 import type { ProcessingPlan } from './plan';
-import { buildMusicXml, makeTimeline, type ScorePart, type ScoreSettings } from './score';
+import type { DrumBar } from './drum-notation';
+import { buildMusicXml, makeTimeline, type PrintedBars, type ScorePart, type ScoreSettings, type Timeline } from './score';
 import { separate, type StemId } from './separate';
 import { splitByPan } from './stereo';
 import { transcribePitched } from './transcribe';
@@ -53,9 +54,11 @@ export interface JobResult {
 }
 
 /** Raw transcription kept on disk so the sheet can be regenerated with different tempo/key. */
-interface Analysis {
+export interface Analysis {
   title: string;
   parts: { id: PartId; notes: Note[] }[];
+  /** Songs copied from a printed score: the drum staff as printed, one bar after another from `start` (seconds) at `bpm`. */
+  printed?: { bpm: number; start: number; drums: DrumBar[] };
 }
 
 type Report = (stage: Stage, progress: number) => void;
@@ -112,7 +115,7 @@ export async function processSong(dir: string, inputPath: string, title: string,
   return { durationSec, stems: stemInfos, ...outputs, detected, settings, revision: 1 };
 }
 
-function peaks([l, r]: Stereo, buckets = 1000): number[] {
+export function peaks([l, r]: Stereo, buckets = 1000): number[] {
   const size = Math.max(1, Math.floor(l.length / buckets));
   const out: number[] = [];
   for (let b = 0; b < buckets && b * size < l.length; b++) {
@@ -160,7 +163,7 @@ function sumStereo(parts: Stereo[]): Stereo {
   return out;
 }
 
-async function separateAndEncode(dir: string, mix: Stereo, outputs: OutputPart[], lineupKnown: boolean, report: Report) {
+export async function separateAndEncode(dir: string, mix: Stereo, outputs: OutputPart[], lineupKnown: boolean, report: Report) {
   const mixRms = rms(mix);
   report('separating', 0);
   const stems = await separate(mix, (f) => report('separating', f));
@@ -194,6 +197,14 @@ async function separateAndEncode(dir: string, mix: Stereo, outputs: OutputPart[]
 }
 
 /** (Re)generate MusicXML + MIDI for every part and the full score. */
+/** The printed bars from the sheet's first measure on; none if the user moved the bar lines away from the printed ones. */
+function printedBars({ printed }: Analysis, settings: ScoreSettings, tl: Timeline): PrintedBars | undefined {
+  if (!printed || printed.bpm !== settings.bpm) return undefined;
+  const skipped = (tl.origin - printed.start) / tl.measureSec;
+  if (Math.abs(skipped - Math.round(skipped)) > 0.01 || skipped < -0.01) return undefined;
+  return { drums: printed.drums.slice(Math.round(skipped)) };
+}
+
 export async function writeSheets(dir: string, analysis: Analysis, settings: ScoreSettings) {
   await mkdir(path.join(dir, 'sheets'), { recursive: true });
   const scoreParts: ScorePart[] = PARTS.flatMap((def) => {
@@ -204,16 +215,17 @@ export async function writeSheets(dir: string, analysis: Analysis, settings: Sco
 
   // All files share one timeline so bar numbers line up across parts.
   const tl = makeTimeline(settings, scoreParts);
+  const printed = printedBars(analysis, settings, tl);
   const parts: PartOutput[] = [];
   for (const sp of scoreParts) {
     const musicxml = `sheets/${sp.def.id}.musicxml`;
     const midi = `sheets/${sp.def.id}.mid`;
-    await writeFile(path.join(dir, musicxml), buildMusicXml(`${analysis.title} — ${sp.def.name}`, [sp], settings, tl));
+    await writeFile(path.join(dir, musicxml), buildMusicXml(`${analysis.title} — ${sp.def.name}`, [sp], settings, tl, printed));
     await writeFile(path.join(dir, midi), buildMidi([sp], settings.bpm, tl));
     parts.push({ id: sp.def.id, name: sp.def.name, noteCount: sp.notes.length, musicxml, midi });
   }
   const full = { musicxml: 'sheets/full-score.musicxml', midi: 'sheets/full-score.mid' };
-  await writeFile(path.join(dir, full.musicxml), buildMusicXml(analysis.title, scoreParts, settings, tl));
+  await writeFile(path.join(dir, full.musicxml), buildMusicXml(analysis.title, scoreParts, settings, tl, printed));
   await writeFile(path.join(dir, full.midi), buildMidi(scoreParts, settings.bpm, tl));
   return { parts, full, timelineOrigin: tl.origin };
 }
