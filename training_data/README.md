@@ -55,6 +55,7 @@ Script báo lỗi nếu có ô nhịp không đủ độ dài, trải các đo�
 
 | Cú pháp | Ý nghĩa |
 |---|---|
+| `[song]` `key:` | Giọng theo hoá biểu in đầu bài, ví dụ `B major` (bỏ trống thì app tự đoán) |
 | `[song]` `play:` | Thứ tự chơi các ô, ví dụ `1-62 11-17 63-71` |
 | `[uncertain]` | `phần ô: lý do`, những ô chưa chắc; nốt trong đó mang cờ `uncertain` |
 | `11: ...` | Nội dung ô 11 |
@@ -81,6 +82,12 @@ Mục `[drum_marks]` ghi những ký hiệu in trên khuông trống mà vị tr
 | `no_accent: 36 37@0,4` | Crash không có dấu nhấn |
 | `flam: 38@12` | Snare có nốt láy |
 | `tacet: 11@S7` | Nốt trong ngoặc, "1×tacet" |
+| `plain_open: 25-35` | Hi-hat mở in `x` trơn dưới chữ "H.O", không có `o` |
+| `plus: 25@12` | Hi-hat đóng có `+` trong ô toàn `x` trơn |
+| `cup: 26-31` | Ride gõ vào chỏm (Cup), in hình thoi rỗng |
+| `grace_open: 33@8` | Nốt láy hi-hat mở ngay trước hi-hat đóng (`o +`) |
+| `silent: 76@C12` | Có in nhưng không gõ (Reverse Cym.) |
+| `length: 75@8/6` | Nốt in dài quá một phách: vị trí/độ dài |
 | `2x: 14` | Ô có bản "2× ( )" |
 | `double_bar`, `fermata` | Vạch đôi cuối ô, dấu ngân |
 

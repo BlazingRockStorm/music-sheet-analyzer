@@ -1,7 +1,7 @@
 /**
  * Trains the note models (src/note-model.ts) on songs whose score is known.
  *
- *   npx tsx scripts/note-train.ts eval bass     # accuracy on bars the model was not trained on
+ *   npx tsx scripts/note-train.ts eval bass     # accuracy on songs the model was not trained on
  *   npx tsx scripts/note-train.ts build bass    # train on everything, update src/note-models.json
  *   npx tsx scripts/note-train.ts calibrate bass # only renew what the app's accuracy estimate is based on
  */
@@ -18,9 +18,12 @@ import { groupBars, listSongs, type LabelledNote } from './songs';
 const MODELS = new URL('../src/note-models.json', import.meta.url);
 const SCORE_PART: Record<TrainedPart, string> = { vocals: 'vocal', lead_guitar: 'guitar2', rhythm_guitar: 'guitar1', bass: 'bass' };
 const SR = 22050;
-const FOLDS = 4;
+/** With one song some of its bars are held out of training, with more a whole song at a time: what the app gets is a new song. */
+const BAR_FOLDS = 4;
 /** The songs are also learned higher and faster, lower and slower, so that nothing hangs on their own key and tempo. */
 const TRANSPOSITIONS = [0, -3, 3];
+/** Of the frames without a note start, the part that is learned from. */
+const REST_SHARE = 0.67;
 /** Target around the frame a note starts in: neighbours are nearly right. */
 const ONSET_SHAPE: [number, number][] = [[-2, 0.3], [-1, 0.8], [0, 1], [1, 0.8], [2, 0.3]];
 
@@ -33,6 +36,7 @@ const range = NOTE_RANGES[id];
 const pitches = range.maxPitch - range.minPitch + 1;
 
 interface Take {
+  song: string;
   inputs: NoteInputs;
   notes: LabelledNote[];
   onsets: Float32Array;
@@ -71,21 +75,27 @@ function targets(notes: LabelledNote[], frames: number) {
   return { onsets, holds };
 }
 
+/** One voice at a time: harmonies would only confuse the melody, which is the middle of three voices or the upper of two. */
+function mainVoice(notes: LabelledNote[]): LabelledNote[] {
+  const chords = new Map<number, LabelledNote[]>();
+  for (const n of notes) chords.set(n.time, [...(chords.get(n.time) ?? []), n]);
+  return [...chords.values()].map((chord) => chord.sort((x, y) => y.pitch - x.pitch)[chord.length === 3 ? 1 : 0]);
+}
+
 async function loadTakes(): Promise<Take[]> {
   const takes: Take[] = [];
-  for (const song of listSongs()) {
-    let notes = song.parts[SCORE_PART[id]] ?? [];
-    if (!notes.length) continue;
-    // One voice at a time: harmonies sung with the melody would only confuse it.
-    if (range.polyphony === 1) notes = notes.filter((n) => !notes.some((o) => o.time === n.time && o.pitch > n.pitch));
+  const songs = listSongs().filter((s) => s.parts[SCORE_PART[id]]?.length);
+  for (const [index, song] of songs.entries()) {
+    let notes = song.parts[SCORE_PART[id]];
     const audio = await decodeMono(song.stem(id), SR);
-    const group = groupBars(song, notes, FOLDS);
+    if (range.polyphony === 1) notes = mainVoice(notes);
+    const group = songs.length > 1 ? () => index : groupBars(song, notes, BAR_FOLDS);
     for (const semitones of TRANSPOSITIONS) {
       const rate = 2 ** (semitones / 12);
       const moved = semitones ? resample(audio, rate) : audio;
       const movedNotes = notes.map((n) => ({ time: n.time / rate, duration: n.duration / rate, pitch: n.pitch + semitones }));
       const inputs = noteInputs(moved, await noteActivations(moved));
-      takes.push({ inputs, notes: movedNotes, ...targets(movedNotes, inputs.frames), group: (t) => group(t * rate), original: !semitones });
+      takes.push({ song: song.name, inputs, notes: movedNotes, ...targets(movedNotes, inputs.frames), group: (t) => group(t * rate), original: !semitones });
     }
   }
   return takes;
@@ -98,14 +108,13 @@ async function train(takes: Take[], use: (group: number) => boolean): Promise<Un
   const picked: [Take, number][] = [];
   for (const take of takes) {
     const { inputs, onsets, holds } = take;
-    const share = 1 / takes.length;
     for (let f = 0; f < inputs.frames; f++) {
       if (!use(take.group(frameTime(f)))) continue;
       for (let p = 0; p < pitches; p++) {
         const i = f * pitches + p;
         const key = p + range.minPitch - 21;
         const hinted = inputs.activations[f * 176 + key] > 0.15 || inputs.activations[f * 176 + 88 + key] > 0.1;
-        const keep = onsets[i] > 0 ? 1 : (holds[i] ? 0.5 : hinted ? 0.7 : 0.06) * Math.min(1, 2 * share);
+        const keep = onsets[i] > 0 ? 1 : (holds[i] ? 0.5 : hinted ? 0.7 : 0.06) * REST_SHARE;
         if (random() < keep) picked.push([take, i]);
       }
     }
@@ -178,9 +187,10 @@ interface HeldOut {
 /** What models hear in the bars they were not trained on. */
 async function heldOut(takes: Take[]): Promise<HeldOut[]> {
   const out: HeldOut[] = [];
-  for (let fold = 0; fold < FOLDS; fold++) {
+  const songs = new Set(takes.map((t) => t.song)).size;
+  for (let fold = 0; fold < (songs > 1 ? songs : BAR_FOLDS); fold++) {
     const model = await train(takes, (g) => g !== fold);
-    for (const take of takes.filter((t) => t.original)) out.push({ take, fold, posteriors: notePosteriors(take.inputs, model as NoteModel, range) });
+    for (const take of takes.filter((t) => t.original && (songs === 1 || t.group(0) === fold))) out.push({ take, fold, posteriors: notePosteriors(take.inputs, model as NoteModel, range) });
   }
   return out;
 }
@@ -205,13 +215,13 @@ function holdScore(heard: HeldOut[], threshold: number): Counts {
 }
 
 /**
- * Thresholds must come from bars the model has not seen: it is overconfident on the others. On a new song it is less
- * sure still, so of the thresholds that do about equally well the lowest is taken.
+ * Thresholds must come from music the model has not seen: it is overconfident on the rest. Of those that do about
+ * equally well the highest is taken, for a sheet with fewer wrong notes.
  */
 function pickThreshold(name: string, options: number[], scoreAt: (t: number) => Counts): number {
   const scores = options.map((t) => f1(scoreAt(t)));
   console.log(`${id} ${name}: ${options.map((t, i) => `${t}: ${(100 * scores[i]).toFixed(0)}%`).join('  ')}`);
-  return options[scores.findIndex((v) => v >= Math.max(...scores) - 0.015)];
+  return options[scores.findLastIndex((v) => v >= Math.max(...scores) - 0.015)];
 }
 
 /** How certain the models are of each candidate in unseen bars, and whether it is a note, per fold. */
@@ -226,16 +236,21 @@ function certainty(heard: HeldOut[], onsetThreshold: number, holdThreshold: numb
 
 const takes = await loadTakes();
 if (!takes.length) throw new Error(`No song in training_data has an aligned "${SCORE_PART[id]}" part and stems in the app.`);
+const percent = (v: number) => `${(100 * v).toFixed(0)}%`;
+const report = (label: string, c: Counts) => console.log(`${id} ${label}: precision ${percent(c.right / c.found)}, recall ${percent(c.right / c.written)}, F1 ${percent(f1(c))}`);
+if (mode === 'eval' && existsSync(MODELS)) {
+  const current = JSON.parse(readFileSync(MODELS, 'utf8'))[id] as NoteModel | undefined;
+  if (current) for (const take of takes.filter((t) => t.original)) report(`current model, ${take.song}`, score(take, decodeNotes(notePosteriors(take.inputs, current, range), range, current), () => true));
+}
 const heard = await heldOut(takes);
 const onsetThreshold = pickThreshold('onset', [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5], (t) => noteScore(heard, t));
 const holdThreshold = pickThreshold('hold', [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5], (t) => holdScore(heard, t));
-const total = noteScore(heard, onsetThreshold);
-const percent = (v: number) => `${(100 * v).toFixed(0)}%`;
-console.log(`${id}: bars not trained on: precision ${percent(total.right / total.found)}, recall ${percent(total.right / total.written)}, F1 ${percent(f1(total))}`);
+for (const song of new Set(takes.map((t) => t.song))) report(`not trained on ${song}`, noteScore(heard.filter((h) => h.take.song === song), onsetThreshold));
+report('not trained on, all', noteScore(heard, onsetThreshold));
 const folds = certainty(heard, onsetThreshold, holdThreshold);
 const calibrationOf = (list: typeof folds) => calibrate(list.flatMap((f) => f.candidates), list.reduce((n, f) => n + f.written, 0));
 const calibration = calibrationOf(folds);
-console.log(`${id}: accuracy estimated from the other bars / real, per fold: ${folds
+console.log(`${id}: accuracy estimated from the others / real, per fold: ${folds
   .map((f) => `${percent(f1(expectedCounts(f.candidates.map((c) => c.certainty), onsetThreshold, calibrationOf(folds.filter((o) => o !== f)))))} / ${percent(f.real)}`)
   .join('  ')}`);
 if (mode === 'calibrate') {

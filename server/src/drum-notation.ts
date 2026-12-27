@@ -16,6 +16,12 @@ export interface DrumNote {
   accent?: boolean;
   /** Preceded by a small slashed grace note. */
   flam?: boolean;
+  /** Closed hi-hat preceded by a small open one, tied to it ("o +"). */
+  graceOpen?: boolean;
+  /** Ride played on its cup, printed as an open diamond like a crash. */
+  cup?: boolean;
+  /** Printed length in sixteenths, where the book lets a note last past its beat. */
+  length?: number;
   /** Printed in parentheses: silent the first time. */
   tacet?: boolean;
   /** Sounds on from the previous bar. */
@@ -32,6 +38,8 @@ export interface DrumBar {
   long?: boolean;
   /** Printed in large parentheses marked "2x". */
   alternative?: boolean;
+  /** "H.O" above the staff: open hi-hats from here on are printed without their "o". */
+  openHats?: boolean;
   doubleBar?: boolean;
   fermata?: boolean;
 }
@@ -47,6 +55,15 @@ export interface DrumMarks {
   noAccent: Map<number, number[]>;
   flams: Map<number, number[]>;
   tacet: Map<number, { piece: DrumPiece; at: number }[]>;
+  /** Closed hi-hats that do have a "+" in a bar of plain ones. */
+  plus: Map<number, number[]>;
+  /** Open hi-hats printed as plain x under one "H.O" for the whole passage. */
+  plainOpen: Set<number>;
+  cups: Set<number>;
+  graceOpen: Map<number, number[]>;
+  /** Printed, but not a hit: a reversed cymbal. */
+  silent: Map<number, { piece: DrumPiece; at: number }[]>;
+  lengths: Map<number, { at: number; length: number }[]>;
 }
 
 const BAR = 16;
@@ -54,36 +71,41 @@ const HATS: DrumPiece[] = ['HC', 'HO'];
 
 /** Combines the hits of every played bar with the printed marks. */
 export function notateDrums(played: { number: number; pass: number; hits: { piece: DrumPiece; at: number }[] }[], marks: DrumMarks): DrumBar[] {
-  const bars = played.map(({ number, pass, hits }): DrumBar => {
+  const bars = played.map(({ number, pass, hits }, index): DrumBar => {
     const notes: DrumNote[] = hits.map(({ piece, at }) => ({
       at,
       piece,
-      ...(piece === 'HO' ? { sign: 'o' as const } : piece === 'HC' && !marks.plainHats.has(number) ? { sign: '+' as const } : {}),
+      ...(piece === 'HO' && !marks.plainOpen.has(number) ? { sign: 'o' as const } : piece === 'HC' && (!marks.plainHats.has(number) || marks.plus.get(number)?.includes(at)) ? { sign: '+' as const } : {}),
       ...(piece === 'C' && !marks.noAccent.get(number)?.includes(at) ? { accent: true } : {}),
       ...(piece === 'S' && marks.flams.get(number)?.includes(at) ? { flam: true } : {}),
+      ...(piece === 'HC' && marks.graceOpen.get(number)?.includes(at) ? { graceOpen: true } : {}),
+      ...(piece === 'R' && marks.cups.has(number) ? { cup: true } : {}),
     }));
+    for (const { piece, at } of marks.silent.get(number) ?? []) notes.push({ at, piece, held: true });
     for (const { piece, at } of marks.tacet.get(number) ?? []) {
       const played = notes.find((n) => n.piece === piece && n.at === at);
       if (played) played.tacet = true;
       else notes.push({ at, piece, tacet: true });
     }
     if (marks.held.has(number)) notes.push({ at: 0, piece: 'C', held: true });
+    for (const { at, length } of marks.lengths.get(number) ?? []) for (const n of notes) if (n.at === at && n.piece !== 'K') n.length = length;
     notes.sort((a, b) => a.at - b.at);
     return {
       number,
       notes,
       ...(marks.long.has(number) ? { long: true } : {}),
       ...(pass > 1 && marks.alternatives.has(number) ? { alternative: true } : {}),
+      ...(marks.plainOpen.has(number) && !marks.plainOpen.has(played[index - 1]?.number) ? { openHats: true } : {}),
       ...(marks.doubleBars.has(number) ? { doubleBar: true } : {}),
       ...(marks.fermatas.has(number) ? { fermata: true } : {}),
     };
   });
 
   // An open hi-hat is tied to the "+" that closes it, a crash to the note that holds it over the bar line.
-  const cymbals = bars.flatMap((bar) => bar.notes.filter((n) => HATS.includes(n.piece) || n.piece === 'C'));
+  const cymbals = bars.flatMap((bar) => bar.notes.filter((n) => HATS.includes(n.piece) || n.piece === 'C' || n.cup));
   cymbals.forEach((from, i) => {
     const to = cymbals[i + 1];
-    if (!to || !((from.sign === 'o' && to.sign === '+') || (from.piece === 'C' && to.held))) return;
+    if (!to || !((from.sign === 'o' && to.sign === '+') || ((from.piece === 'C' || from.cup) && to.held))) return;
     from.tieFrom = true;
     to.tieTo = true;
   });
@@ -134,7 +156,8 @@ export function drumRhythm(notes: DrumNote[], long = false): Item[] {
   starts.forEach((at, i) => {
     restUntil(at);
     const gap = (starts[i + 1] ?? BAR) - at;
-    const length = long ? gap : Math.min(gap, 4 - (at % 4));
+    const printed = notes.find((n) => n.at === at && n.length)?.length;
+    const length = printed ?? (long ? gap : Math.min(gap, 4 - (at % 4)));
     items.push({ at, length, notes: notes.filter((n) => n.at === at) });
     cursor = at + length;
   });
@@ -195,20 +218,25 @@ export function drumBarXml(bar: DrumBar): string {
       if (flam) {
         xml += `<note><grace slash="yes"/><unpitched>${display(POSITION[flam.piece])}</unpitched>${voice(n)}<type>eighth</type><stem>up</stem><notations><slur type="start" number="1" placement="below"/></notations></note>`;
       }
-      const sorted = [...item.notes].sort((a, b) => POSITION[a.piece] - POSITION[b.piece]);
+      if (item.notes.some((d) => d.graceOpen)) {
+        xml += `<note><grace slash="yes"/><unpitched>${display(POSITION.HO)}</unpitched>${voice(n)}<type>eighth</type><stem>up</stem><notehead>x</notehead><notations><slur type="start" number="2" placement="above"/><technical><open-string placement="above"/></technical></notations></note>`;
+      }
+      const place = (d: DrumNote) => (d.cup ? POSITION.C : POSITION[d.piece]);
+      const sorted = [...item.notes].sort((a, b) => place(a) - place(b));
       const sign = item.notes.find((d) => d.sign)?.sign;
       sorted.forEach((d, i) => {
         const above =
           i > 0
             ? ''
             : (flam ? '<slur type="stop" number="1"/>' : '') +
+              (item.notes.some((x) => x.graceOpen) ? '<slur type="stop" number="2"/>' : '') +
               (sign ? `<technical>${sign === '+' ? '<stopped placement="above"/>' : '<open-string placement="above"/>'}</technical>` : '') +
               (item.notes.some((x) => x.accent) ? '<articulations><accent placement="above"/></articulations>' : '');
         const tied =
           (d.tieTo ? '<tied type="stop"/>' : '') +
           (d.tieFrom ? '<tied type="start"/>' : '');
         const head =
-          d.piece === 'C'
+          d.piece === 'C' || d.cup
             ? '<notehead filled="no">diamond</notehead>'
             : HATS.includes(d.piece) || d.piece === 'R'
               ? '<notehead>x</notehead>'
@@ -217,7 +245,7 @@ export function drumBarXml(bar: DrumBar): string {
                 : '';
         const beams = i === 0 ? (item.beams ?? []).map((b, k) => `<beam number="${k + 1}">${b}</beam>`).join('') : '';
         xml +=
-          `<note>${i > 0 ? '<chord/>' : ''}<unpitched>${display(POSITION[d.piece])}</unpitched>${value}` +
+          `<note>${i > 0 ? '<chord/>' : ''}<unpitched>${display(place(d))}</unpitched>${value}` +
           `${item.length === BAR ? '' : `<stem>${stem}</stem>`}${head}${beams}${tied || above ? `<notations>${tied}${above}</notations>` : ''}</note>`;
       });
     }
@@ -226,5 +254,6 @@ export function drumBarXml(bar: DrumBar): string {
   const feet = bar.notes.filter((d) => d.piece === 'K');
   const hands = bar.notes.filter((d) => d.piece !== 'K');
   const second = bar.alternative ? '<direction placement="above"><direction-type><words font-size="9">2×</words></direction-type></direction>' : '';
-  return second + layer(1, hands) + `<backup><duration>${BAR}</duration></backup>` + layer(2, feet);
+  const open = bar.openHats ? '<direction placement="above"><direction-type><words font-size="9">H.O</words></direction-type></direction>' : '';
+  return second + open + layer(1, hands) + `<backup><duration>${BAR}</duration></backup>` + layer(2, feet);
 }

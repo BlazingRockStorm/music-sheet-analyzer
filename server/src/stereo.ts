@@ -1,16 +1,26 @@
-import type { Stereo } from './audio';
+import { rms, type Stereo } from './audio';
 import { fft } from './dsp';
 
 const N = 4096;
 const HOP = N / 4;
 /** Pan position (−1 left … +1 right) up to which a time-frequency bin counts fully as centre. */
 const CENTRE_WIDTH = 0.15;
+/** A half this much quieter than the other (-10 dB) holds no guitar of its own, only what leaked. */
+const EMPTY_HALF = 0.3;
 
 function istftFrame(re: Float64Array, im: Float64Array): void {
   // Inverse FFT via the forward transform of the conjugate, scaled by 1/N.
   for (let i = 0; i < N; i++) im[i] = -im[i];
   fft(re, im);
   for (let i = 0; i < N; i++) re[i] /= N;
+}
+
+/** The lead (centre) and rhythm (sides) half of a guitar stem; the whole stem twice when one half is empty. */
+export function splitGuitars(guitar: Stereo): { lead: Stereo; rhythm: Stereo } {
+  const { centre, sides } = splitByPan(guitar);
+  const [c, s] = [rms(centre), rms(sides)];
+  // Guitars mixed to the same place cannot be told apart this way: let both parts hear all of it.
+  return Math.min(c, s) < EMPTY_HALF * Math.max(c, s) ? { lead: guitar, rhythm: guitar } : { lead: centre, rhythm: sides };
 }
 
 /**

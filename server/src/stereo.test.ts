@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Stereo } from './audio';
-import { splitByPan } from './stereo';
+import { splitByPan, splitGuitars } from './stereo';
 
 test('pan split separates a centred tone from tones panned to the sides', () => {
   const sr = 44100;
@@ -31,4 +31,15 @@ test('pan split separates a centred tone from tones panned to the sides', () => 
   assert.ok(amp(mono(centre), 196) < 0.03 && amp(mono(centre), 247) < 0.03, 'centre drops the panned tones');
   assert.ok(amp(mono(sides), 196) > 0.1 && amp(mono(sides), 247) > 0.1, 'sides keep the panned tones');
   assert.ok(amp(mono(sides), 440) < 0.03, 'sides drop the centred tone');
+});
+
+test('guitars mixed to the same place are not split', () => {
+  const tone = (hz: number, level: number) => Float32Array.from({ length: 44100 }, (_, i) => level * Math.sin((2 * Math.PI * hz * i) / 44100));
+  const middle = tone(440, 0.5);
+  const both = splitGuitars([middle, middle]);
+  assert.equal(both.lead[0], middle);
+  assert.equal(both.rhythm[0], middle);
+  const side = tone(660, 0.5);
+  const left = middle.map((v, i) => v + side[i]);
+  assert.notEqual(splitGuitars([left, middle]).rhythm[0], left);
 });

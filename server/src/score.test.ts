@@ -145,7 +145,8 @@ test('drum notation follows the standard kit key: hands stem up, feet stem down'
 test('a printed drum bar keeps its hi-hat signs, rests, beams and ties', () => {
   const marks: DrumMarks = {
     plainHats: new Set(), held: new Set(), long: new Set(), doubleBars: new Set(),
-    fermatas: new Set(), alternatives: new Set(), noAccent: new Map(), flams: new Map(), tacet: new Map([[1, [{ piece: 'S', at: 7 }]]]),
+    fermatas: new Set(), alternatives: new Set(), noAccent: new Map(), flams: new Map(), tacet: new Map([[1, [{ piece: 'S', at: 7 }]]]), plus: new Map(), plainOpen: new Set(), cups: new Set(),
+    graceOpen: new Map(), silent: new Map(), lengths: new Map(),
   };
   const hits = (text: string) => text.split(' ').map((t) => ({ piece: t.replace(/\d+/, '') as DrumPiece, at: Number(/\d+/.exec(t)![0]) }));
   const bar = hits('C0 HO2 HC4 S4 HO6 HC8 HO14 K0 K10');

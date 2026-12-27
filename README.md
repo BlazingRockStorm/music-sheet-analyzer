@@ -63,7 +63,7 @@ guitar takes the guitar stem, stems nobody claims (e.g. piano bleed) are folded 
 rhythm guitar share the guitar stem when there is also a singer. Then the guitar stem is split by stereo position
 (band mixes usually put the lead in the centre and double-tracked rhythm guitars left and right), each half is
 transcribed on its own, and the halves are swapped if the centre turns out to be the one playing chords. Guitars
-mixed on top of each other in the centre can't be separated this way.
+mixed to the same place can't be separated this way: when one half comes out nearly empty, both parts use the whole stem.
 
 **Drums.** Every drum onset is described by its per-band attack and decay and classified by a small neural
 network (multi-label, so kick + hi-hat on the same beat both count). Toms are one class and are split into high / mid /
@@ -77,9 +77,9 @@ by pitch (correct drum 29% → 43–47% on the loops), and hi-hat/ride detection
 
 **Accuracy estimate.** Every processed song gets an estimated accuracy, overall and per instrument (F1: wrong and missed
 notes both count; right pitch, start within 50 ms). It turns the models' certainty into the share of notes that are
-right, as counted on music with a known score that the models were not trained on. Check on the drums of a song the model had
-never heard: estimated 52%, real 51%. The pitched parts are calibrated on one song only, so theirs is probably too high for
-other songs; parts without a trained model (piano, other) get none. Sheets copied from a bandscore show 100%. Renew with
+right, as counted on music with a known score that the models were not trained on. Check on the drums of three songs, each
+unknown to the model: estimated 59%, real 67%. The pitched parts are calibrated on the same three songs, one left out at a
+time; for a single song their estimate can be off by 30 points or more; parts without a trained model (piano, other) get none. Sheets copied from a bandscore show 100%. Renew with
 `note-train.ts calibrate <part>` and `drum-train.ts calibrate` (`build` does it too).
 
 **Tempo.** Onset autocorrelation picks the beat period, refined against the whole song's beat grid. Slow songs with

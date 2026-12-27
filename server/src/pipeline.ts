@@ -12,7 +12,7 @@ import type { ProcessingPlan } from './plan';
 import type { DrumBar } from './drum-notation';
 import { buildMusicXml, makeTimeline, type PrintedBars, type ScorePart, type ScoreSettings, type Timeline } from './score';
 import { separate, type StemId } from './separate';
-import { splitByPan } from './stereo';
+import { splitGuitars } from './stereo';
 import { transcribePitched } from './transcribe';
 
 /** A stem quieter than this relative to the full mix is treated as absent (no sheet generated). */
@@ -181,15 +181,14 @@ export async function separateAndEncode(dir: string, mix: Stereo, outputs: Outpu
   await mkdir(path.join(dir, 'stems'), { recursive: true });
   const stemInfos: StemInfo[] = [];
   const monoByAudio = new Map<string, Float32Array>();
-  let panSplit: { centre: Stereo; sides: Stereo } | undefined;
+  let guitars: { lead: Stereo; rhythm: Stereo } | undefined;
   for (const [i, output] of outputs.entries()) {
     const { def } = output;
     let parts = output.sources.map((s) => stems[s]);
     if (output.split) {
       // Lead and rhythm guitar share the guitar stem: take its centre or its sides instead of all of it.
-      panSplit ??= splitByPan(stems.guitar);
-      const guitarHalf = output.split === 'lead' ? panSplit.centre : panSplit.sides;
-      parts = [guitarHalf, ...output.sources.filter((s) => s !== 'guitar').map((s) => stems[s])];
+      guitars ??= splitGuitars(stems.guitar);
+      parts = [output.split === 'lead' ? guitars.lead : guitars.rhythm, ...output.sources.filter((s) => s !== 'guitar').map((s) => stems[s])];
     }
     const audio = sumStereo(parts);
     const file = `stems/${def.id}.mp3`;

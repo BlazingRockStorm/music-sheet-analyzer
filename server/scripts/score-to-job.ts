@@ -8,7 +8,7 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import '../src/tfshim';
-import { detectKey } from '../src/analysis';
+import { detectKey, type KeySignature } from '../src/analysis';
 import { decodeStereo, encodeMp3, rms, SEPARATION_SR, type Stereo } from '../src/audio';
 import { JOBS_DIR } from '../src/config';
 import type { DrumBar } from '../src/drum-notation';
@@ -21,6 +21,8 @@ import { synthesize } from '../src/synth';
 const PART_OF: Record<string, PartId> = { vocal: 'vocals', guitar1: 'rhythm_guitar', guitar2: 'lead_guitar', keyboard: 'piano', bass: 'bass', drums: 'drums' };
 const TAIL_SEC = 3;
 const VELOCITY = 0.7;
+/** The measured tempo is shown as a whole number when that moves no note further than this from the recording. */
+const MAX_SHIFT_SEC = 0.07;
 /** Notes under another at the same moment. The app keeps the loudest ones where a part has too many: keep the top line. */
 const LOWER_VELOCITY = 0.6;
 
@@ -32,6 +34,8 @@ const songDir = resolve(process.argv[2]);
 const labels = JSON.parse(readFileSync(join(songDir, 'labels.json'), 'utf8')) as {
   title: string;
   tempo: number;
+  /** As printed; detected from the notes when the score does not say. */
+  key?: KeySignature;
   beatsPerBar: number;
   bars: number[];
   drumBars?: DrumBar[];
@@ -41,8 +45,12 @@ const alignedPath = join(songDir, 'aligned.json');
 const aligned = existsSync(alignedPath) ? (JSON.parse(readFileSync(alignedPath, 'utf8')) as { audio: string; steady?: { bpm: number; start: number } }) : undefined;
 if (aligned && !aligned.steady) console.warn('The recording has no steady tempo, which the app needs to follow it: using synthesized tracks instead.');
 const recording = aligned?.steady && { path: join(songDir, aligned.audio), ...aligned.steady };
-const tempo = recording ? Math.round(recording.bpm * 100) / 100 : labels.tempo;
-const start = recording ? Math.round(recording.start * 1000) / 1000 : 0;
+const halfOfBeats = (labels.bars.length * labels.beatsPerBar) / 2;
+/** How far the ends of the song move at another tempo while its middle stays in place. */
+const shiftAt = (bpm: number) => (recording ? halfOfBeats * (60 / recording.bpm - 60 / bpm) : 0);
+const whole = recording && Math.round(recording.bpm);
+const tempo = !recording ? labels.tempo : whole && Math.abs(shiftAt(whole)) <= MAX_SHIFT_SEC ? whole : Math.round(recording.bpm * 100) / 100;
+const start = recording ? Math.round((recording.start + shiftAt(tempo)) * 1000) / 1000 : 0;
 const secondsPerBeat = 60 / tempo;
 let durationSec = labels.bars.length * labels.beatsPerBar * secondsPerBeat + TAIL_SEC;
 const title = `${labels.title} (bandscore)`;
@@ -87,7 +95,7 @@ async function synthesizedStems(): Promise<StemInfo[]> {
 
 async function recordedStems(path: string): Promise<StemInfo[]> {
   const input = join(jobDir, basename(path));
-  if (!existsSync(input)) copyFileSync(path, input);
+  copyFileSync(path, input);
   const mix = await decodeStereo(path);
   durationSec = mix[0].length / SEPARATION_SR;
   const lineup = resolveLineup(analysis.parts.map((p) => p.id));
@@ -97,7 +105,7 @@ async function recordedStems(path: string): Promise<StemInfo[]> {
 
 const stems = recording ? await recordedStems(recording.path) : await synthesizedStems();
 
-const key = detectKey(analysis.parts.filter((p) => p.id !== 'drums').flatMap((p) => p.notes));
+const key = labels.key ?? detectKey(analysis.parts.filter((p) => p.id !== 'drums').flatMap((p) => p.notes));
 const settings = { bpm: tempo, beatOffset: start, keyFifths: key.fifths, keyMode: key.mode, keyName: key.name, subdivision: 4 as const };
 writeFileSync(join(jobDir, 'analysis.json'), JSON.stringify(analysis));
 const result: JobResult = { durationSec, stems, ...(await writeSheets(jobDir, analysis, settings)), detected: settings, settings, accuracy: { percent: 100, source: 'bandscore', parts: Object.fromEntries(analysis.parts.map((p) => [p.id, 100])) }, revision: Date.now() };

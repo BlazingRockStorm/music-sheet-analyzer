@@ -12,6 +12,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import tonejsMidi from '@tonejs/midi';
+import { keyFromFifths } from '../src/analysis';
 import { notateDrums, type DrumMarks, type DrumPiece } from '../src/drum-notation';
 
 const { Midi } = tonejsMidi;
@@ -98,10 +99,9 @@ function parseVoice(where: string, part: string, defs: Map<string, string>, text
     if (body === 'x') events.push({ start: at, length, kind: 'dead', pitches: [] });
     else if (body.startsWith('~')) {
       const own = body.slice(1);
-      const pitch = own ? pitchOf(part, own) : undefined;
-      if (own && pitch === undefined) fail(where, `unknown note "${token}"`);
-      events.push({ start: at, length, kind: 'tie', pitches: pitch === undefined ? [] : [pitch] });
-      if (pitch !== undefined) last = [pitch];
+      const pitches = own ? (defs.get(own) ?? own).split(',').map((raw) => pitchOf(part, raw) ?? fail(where, `unknown note "${token}"`)) : [];
+      events.push({ start: at, length, kind: 'tie', pitches });
+      if (pitches.length) last = pitches;
     } else if (body !== 'r') {
       if (body !== '/') {
         const pitches = new Set<number>();
@@ -153,6 +153,8 @@ function parseDrumMarks(lines: string[]): DrumMarks {
   };
   const bars = (name: string) => new Set(take(name).flatMap((i) => i.bars));
   const positions = (name: string) => new Map(take(name).flatMap((i) => i.bars.map((b): [number, number[]] => [b, i.at.length ? i.at.map(Number) : DRUM_GRIDS.e])));
+  const pieces = (name: string) =>
+    new Map(take(name).map((i) => [i.bars[0], i.at.map((a) => ({ piece: a.replace(/\d+$/, '') as DrumPiece, at: Number(/\d+$/.exec(a)?.[0]) }))]));
   const marks: DrumMarks = {
     plainHats: bars('plain_hats'),
     held: bars('held'),
@@ -162,8 +164,14 @@ function parseDrumMarks(lines: string[]): DrumMarks {
     alternatives: bars('2x'),
     noAccent: positions('no_accent'),
     flams: positions('flam'),
-    tacet: new Map(
-      take('tacet').map((i) => [i.bars[0], i.at.map((a) => ({ piece: a.replace(/\d+$/, '') as DrumPiece, at: Number(/\d+$/.exec(a)?.[0]) }))]),
+    tacet: pieces('tacet'),
+    plus: positions('plus'),
+    plainOpen: bars('plain_open'),
+    cups: bars('cup'),
+    graceOpen: positions('grace_open'),
+    silent: pieces('silent'),
+    lengths: new Map(
+      take('length').flatMap((i) => i.bars.map((b): [number, { at: number; length: number }[]] => [b, i.at.map((a) => ({ at: Number(a.split('/')[0]), length: Number(a.split('/')[1]) }))])),
     ),
   };
   if (left.size) fail('drum_marks', `unknown mark "${[...left.keys()][0]}"`);
@@ -234,6 +242,8 @@ function compile(dir: string) {
   const { song, uncertain, parts, marks } = parseScore(readFileSync(join(dir, 'score.txt'), 'utf8'));
   const order = song.play.split(/\s+/).flatMap(range);
   const tempo = Number(song.tempo);
+  const signatures = Array.from({ length: 13 }, (_, i) => i - 6).flatMap((f) => [keyFromFifths(f, 'major'), keyFromFifths(f, 'minor')]);
+  const key = song.key ? (signatures.find((k) => k.name === song.key) ?? fail('song', `unknown key "${song.key}", write it like "B major"`)) : undefined;
   const seen = new Map<number, number>();
   const played = order.map((bar) => {
     seen.set(bar, (seen.get(bar) ?? 0) + 1);
@@ -319,7 +329,7 @@ function compile(dir: string) {
 
   writeFileSync(
     join(dir, 'labels.json'),
-    JSON.stringify({ title: info.title, artist: info.artist, tempo, beatsPerBar: 4, bars: played.map((p) => p.bar), uncertain, parts: labels, dead, drumBars }) + '\n',
+    JSON.stringify({ title: info.title, artist: info.artist, tempo, ...(key ? { key } : {}), beatsPerBar: 4, bars: played.map((p) => p.bar), uncertain, parts: labels, dead, drumBars }) + '\n',
   );
 
   const midi = new Midi();
