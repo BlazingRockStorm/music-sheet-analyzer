@@ -3,6 +3,7 @@ import * as tf from '@tensorflow/tfjs-node';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { addPitchBendsToNoteEvents, BasicPitch, noteFramesToTime, outputToNotesPoly } from '@spotify/basic-pitch';
+import { decodeNotes, NOTE_RANGES, noteInputs, notePosteriors, type Activations, type NoteModel, type TrainedPart } from './note-model';
 import type { Note, PartDef } from './parts';
 
 let basicPitch: BasicPitch | undefined;
@@ -75,8 +76,18 @@ function decodeNotesWindowed(frames: number[][], onsets: number[][], part: PartD
   return events;
 }
 
-/** Polyphonic transcription of 22.05 kHz mono audio. */
-export async function transcribePitched(audio: Float32Array, part: PartDef, onProgress: (f: number) => void): Promise<Note[]> {
+/** Trained by scripts/note-train.ts on songs with a known score. */
+let noteModels: Partial<Record<TrainedPart, NoteModel>> | undefined;
+function trainedModel(part: PartDef) {
+  noteModels ??= JSON.parse(readFileSync(new URL('./note-models.json', import.meta.url), 'utf8')) as Partial<Record<TrainedPart, NoteModel>>;
+  // A single guitar has no training data of its own; it plays mostly what a rhythm guitar does.
+  const id = (part.id === 'guitar' ? 'rhythm_guitar' : part.id) as TrainedPart;
+  const model = noteModels[id];
+  return model && { model, range: NOTE_RANGES[id] };
+}
+
+/** Raw Basic Pitch output for 22.05 kHz mono audio. */
+async function listen(audio: Float32Array, onProgress: (f: number) => void) {
   const bp = getBasicPitch();
   await bp.model; // load weights outside the scope below so they survive it
   const frames: number[][] = [];
@@ -92,10 +103,37 @@ export async function transcribePitched(audio: Float32Array, part: PartDef, onPr
         onsets.push(...o);
         contours.push(...c);
       },
-      (p) => onProgress(0.8 * p),
+      onProgress,
     );
   } finally {
     tf.engine().endScope();
+  }
+  return { frames, onsets, contours };
+}
+
+export async function noteActivations(audio: Float32Array): Promise<Activations> {
+  const { frames, onsets } = await listen(audio, () => {});
+  return packActivations(frames, onsets);
+}
+
+function packActivations(frames: number[][], onsets: number[][]): Activations {
+  const keys = frames[0]?.length ?? 0;
+  const data = new Float32Array(frames.length * 2 * keys);
+  frames.forEach((row, f) => {
+    data.set(row, f * 2 * keys);
+    data.set(onsets[f], (2 * f + 1) * keys);
+  });
+  return { frames: frames.length, data };
+}
+
+/** Polyphonic transcription of 22.05 kHz mono audio. */
+export async function transcribePitched(audio: Float32Array, part: PartDef, onProgress: (f: number) => void): Promise<Note[]> {
+  const { frames, onsets, contours } = await listen(audio, (p) => onProgress(0.8 * p));
+  const trained = trainedModel(part);
+  if (trained) {
+    const posteriors = notePosteriors(noteInputs(audio, packActivations(frames, onsets)), trained.model, trained.range);
+    onProgress(1);
+    return decodeNotes(posteriors, trained.range, trained.model);
   }
 
   const events = decodeNotesWindowed(frames, onsets, part);

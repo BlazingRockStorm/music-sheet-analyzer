@@ -1,12 +1,15 @@
 # Training data
 
+Mỗi bài cần đủ bốn thứ: tên bài hát, tên nghệ sĩ, ảnh music tab/bandscore và file nhạc mp3.
+
 Mỗi bài hát là một thư mục, đặt tên theo `nghe-si--ten-bai` để không trùng khi nhiều nghệ sĩ có bài cùng tên.
 
 ```
 training_data/
   nghe-si--ten-bai/
-    info.json         tên bài, nghệ sĩ, nguồn nhạc
-    bandscore/        ảnh bandscore, mỗi trang một ảnh, đánh số theo thứ tự
+    info.json         tên bài, nghệ sĩ
+    input.mp3         file nhạc của bài
+    bandscore/        ảnh music tab/bandscore, mỗi trang một ảnh, đánh số theo thứ tự
       01.jpg
       02.jpg
 ```
@@ -17,24 +20,23 @@ Thêm bài mới:
 cp -R training_data/_template training_data/nghe-si--ten-bai
 ```
 
+Rồi điền `info.json`, bỏ ảnh vào `bandscore/` và chép file nhạc vào thư mục bài với tên `input.mp3`. Template không kèm file nhạc để source code khỏi nặng.
+
 ## info.json
 
 | Trường | Ý nghĩa |
 |---|---|
 | `title` | Tên bài hát |
 | `artist` | Tên nghệ sĩ |
-| `sources` | Nguồn nhạc, cần ít nhất một; đúng phiên bản (studio/live) mà bandscore chép lại |
-| `sources.spotify`, `sources.youtubeMusic` | Link bài hát |
-| `sources.local` | Tên file audio trong thư mục bài, ví dụ `audio.mp3` |
 
-## Ảnh bandscore
+## Ảnh music tab/bandscore
 
 - Định dạng `.heic`, `.jpg` hoặc `.png`, đủ mọi trang, tên file xếp theo thứ tự trang (giữ tên `IMG_xxxx` của điện thoại cũng được).
 - Chụp thẳng, đủ sáng, thấy rõ từng dòng kẻ và số tab; ảnh scan là tốt nhất.
 
-## Audio
+## File nhạc
 
-Link Spotify/YouTube Music xác định đúng bản thu. Bước train đọc file ở `sources.local` (`.mp3`, `.flac`, `.wav`, `.m4a`).
+Luôn đặt tên là `input.mp3`, đủ cả bài và đúng phiên bản (studio/live) mà bandscore chép lại.
 
 Git bỏ qua mọi thứ ở đây trừ README và `_template`, vì bandscore và nhạc có bản quyền.
 
@@ -86,7 +88,7 @@ Mục `[drum_marks]` ghi những ký hiệu in trên khuông trống mà vị tr
 
 | Vai trò | File |
 |---|---|
-| Đầu vào | file audio ở `sources.local`, ví dụ `input.mp3` |
+| Đầu vào | `input.mp3` |
 | Bản nhạc gốc để đối chiếu | ảnh trong `bandscore/` |
 | Đầu ra chuẩn | `aligned.json`: nốt của từng nhạc cụ theo giây trong audio, chép từ ảnh qua `score.txt` |
 
@@ -94,7 +96,7 @@ Nốt có cờ `uncertain` là chỗ ảnh mờ, nên bỏ qua hoặc giảm tr�
 
 ## Khớp bản chép với bản thu
 
-Cần `labels.json` (bước trên) và file audio ghi ở `sources.local`:
+Cần `labels.json` (bước trên) và `input.mp3`:
 
 ```sh
 cd server

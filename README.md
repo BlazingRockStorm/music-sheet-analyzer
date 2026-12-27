@@ -112,6 +112,8 @@ server/src/
 server/scripts/
   download-model.ts   fetch the separation model
   drum-train.ts       train/evaluate the drum classifier on GarageBand/Logic Drummer loops
+  note-train.ts       train/evaluate the note models (vocals, guitars, bass) on songs in training_data
+  retranscribe.ts     transcribe a song of the app again with the current models (keeps a backup)
 web/src/
   App.tsx, components/   UI (sidebar, new song + chat, progress, mixer, sheet viewer)
   useMixer.ts            synced multi-stem playback

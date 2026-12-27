@@ -32,9 +32,6 @@ export const UNKNOWN_KIT: DrumKit = { toms: [], cymbals: [] };
 export const MODEL_CLASSES = ['kick', 'snare', 'hihat', 'tom', 'ride', 'crash'] as const;
 export type ModelClass = (typeof MODEL_CLASSES)[number];
 
-/** Crashes are rare and easily confused with ringing cymbals; only write them when the classifier is sure. */
-const MIN_CRASH_PROBABILITY = 0.8;
-
 export const DRUM_SR = 22050;
 const N_FFT = 2048;
 const HOP = 256;
@@ -294,8 +291,7 @@ export function decodeDrumHits(
   onsets.forEach((onset, i) => {
     const pieces = new Set<DrumPieceId>();
     MODEL_CLASSES.forEach((c, ci) => {
-      const threshold = c === 'crash' ? Math.max(thresholds[c], MIN_CRASH_PROBABILITY) : thresholds[c];
-      if (probs[i][ci] < threshold) return;
+      if (probs[i][ci] < thresholds[c]) return;
       if (c === 'tom') {
         toms.push(onset);
         return;

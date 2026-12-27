@@ -128,7 +128,7 @@ export function peaks([l, r]: Stereo, buckets = 1000): number[] {
 
 const round3 = (x: number) => Math.round(x * 1000) / 1000;
 
-const partKind = (id: PartId) => PARTS.find((p) => p.id === id)?.kind;
+export const partKind = (id: PartId) => PARTS.find((p) => p.id === id)?.kind;
 
 /**
  * The stereo split assumes the lead guitar sits in the centre. If the centre part turns out to be the one playing

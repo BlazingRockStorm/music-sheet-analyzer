@@ -12,3 +12,4 @@ models/*.part
 training_data/*
 !training_data/README.md
 !training_data/_template/
+training_data/_template/**/*.mp3

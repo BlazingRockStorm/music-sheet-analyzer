@@ -1,16 +1,17 @@
 /**
  * Trains the drum hit classifier on real acoustic drum recordings: the Drummer Apple Loops bundled with
- * GarageBand/Logic (audio + embedded MIDI performance).
+ * GarageBand/Logic (audio + embedded MIDI performance), and the drum stems of songs with a known score.
  *
  * Each onset found by the detector becomes one example (log band attack/decay features) labelled with the
  * drum classes the MIDI says were hit there. A small multi-label network predicts those classes.
  *
- *   npx tsx scripts/drum-train.ts eval    # leave-one-drummer-out scores
+ *   npx tsx scripts/drum-train.ts eval    # leave-one-drummer-out scores on the loops (add loops-only to train without the songs)
+ *   npx tsx scripts/drum-train.ts songs   # scores on song bars held out of training, with and without the other bars
  *   npx tsx scripts/drum-train.ts build   # train on every loop, write src/drum-model.json
  */
 import '../src/tfshim';
 import * as tf from '@tensorflow/tfjs-node';
-import { writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import {
   decodeDrumHits,
   DRUM_SR,
@@ -24,6 +25,8 @@ import {
   type ModelClass,
   type OnsetExample,
 } from '../src/drums';
+import { decodeMono } from '../src/audio';
+import { groupBars, listSongs } from './songs';
 import { listDrummerLoops, loadDrummerLoop, type DrummerLoop } from './drummer-loops';
 
 const KEY_CLASS: Record<number, ModelClass> = {
@@ -135,9 +138,28 @@ for (const file of listDrummerLoops()) {
   if (loop && !ELECTRONIC.has(loop.drummer)) loops.push(loop);
 }
 const examplesByLoop = new Map(loops.map((l) => [l, examplesFor(l)]));
-const all = [...examplesByLoop.values()].flat();
+
+/** Each song becomes a few pseudo loops, one per group of bars, so that a group can be held out. */
+const SONG_GROUPS = 4;
+/** One song has far fewer hits than the loops, but sounds like what the app hears: separated from a full mix. */
+const SONG_WEIGHT = 3;
+const songLoops: DrummerLoop[] = [];
+for (const song of listSongs()) {
+  if (!song.parts.drums) continue;
+  const audio = await decodeMono(song.stem('drums'), DRUM_SR);
+  const group = groupBars(song, song.parts.drums, SONG_GROUPS);
+  const whole: DrummerLoop = { name: song.name, drummer: song.name, audio, bpm: 0, alignmentMargin: 0, hits: song.parts.drums.map((n) => ({ key: n.pitch, time: n.time, velocity: 1 })) };
+  const examples = examplesFor(whole);
+  for (let g = 0; g < SONG_GROUPS; g++) {
+    const part = { ...whole, name: `${song.name} ${g}`, hits: whole.hits.filter((h) => group(h.time) === g) };
+    songLoops.push(part);
+    examplesByLoop.set(part, examples.filter((e) => group(e.time) === g).map((e) => ({ ...e, loop: part.name })));
+  }
+}
+const examplesOf = (list: DrummerLoop[]) => list.flatMap((l) => Array.from({ length: songLoops.includes(l) ? SONG_WEIGHT : 1 }, () => examplesByLoop.get(l)!).flat());
+const all = examplesOf([...loops, ...songLoops]);
 const drummers = [...new Set(loops.map((l) => l.drummer))];
-console.log(`${loops.length} loops, ${drummers.length} drummers, ${all.length} onset examples`);
+console.log(`${loops.length} loops, ${drummers.length} drummers, ${examplesOf(loops).length} onset examples; ${songLoops.length / SONG_GROUPS} songs, ${examplesOf(songLoops).length / SONG_WEIGHT} examples`);
 // How many true hits have a detected onset nearby at all (upper bound on recall).
 for (const c of MODEL_CLASSES) {
   let found = 0;
@@ -153,9 +175,34 @@ for (const c of MODEL_CLASSES) {
 
 if (process.argv[2] === 'build') {
   const model = await train(all);
-  const thresholds = tuneThresholds(model, all, loops);
+  // Thresholds are set on the songs, since separated stems are what the app will hear, except for pieces they hardly use.
+  const onLoops = tuneThresholds(model, examplesOf(loops), loops);
+  const onSongs = tuneThresholds(model, songLoops.flatMap((l) => examplesByLoop.get(l)!), songLoops);
+  const played = (c: ModelClass) => songLoops.reduce((n, l) => n + truthTimes(l, c).length, 0);
+  const thresholds = Object.fromEntries(MODEL_CLASSES.map((c) => [c, played(c) >= 50 ? onSongs[c] : onLoops[c]])) as Record<ModelClass, number>;
   writeFileSync(new URL('../src/drum-model.json', import.meta.url), JSON.stringify({ ...model, thresholds }));
   console.log('thresholds', thresholds, '\nWrote src/drum-model.json');
+} else if (process.argv[2] === 'songs') {
+  for (const withSongs of [false, true]) {
+    const totals = MODEL_CLASSES.map((): Counts => ({ tp: 0, fp: 0, fn: 0 }));
+    const bundled = JSON.parse(readFileSync(new URL('../src/drum-model.json', import.meta.url), 'utf8')) as DrumModel;
+    for (let g = 0; g < SONG_GROUPS; g++) {
+      const isTest = (l: DrummerLoop) => l.name.endsWith(` ${g}`);
+      const known = songLoops.filter((l) => !isTest(l));
+      const base = withSongs ? await train(examplesOf([...loops, ...known])) : bundled;
+      const thresholds = withSongs ? tuneThresholds(base, known.flatMap((l) => examplesByLoop.get(l)!), known) : bundled.thresholds;
+      for (const loop of songLoops.filter(isTest)) {
+        const ex = examplesByLoop.get(loop)!;
+        const probs = ex.map((e) => predictDrumClasses(e.x, { ...base, thresholds }));
+        MODEL_CLASSES.forEach((c, ci) => {
+          const m = match(ex.flatMap((e, i) => (probs[i][ci] >= thresholds[c] ? [e.time] : [])), truthTimes(loop, c));
+          totals[ci] = { tp: totals[ci].tp + m.tp, fp: totals[ci].fp + m.fp, fn: totals[ci].fn + m.fn };
+        });
+      }
+    }
+    console.log(withSongs ? 'trained with the other bars of the songs' : 'current src/drum-model.json');
+    MODEL_CLASSES.forEach((c, ci) => console.log(`  ${c.padEnd(6)} F1 ${f1(totals[ci]).toFixed(2)}  (${totals[ci].tp + totals[ci].fn} written, ${totals[ci].tp + totals[ci].fp} found)`));
+  }
 } else {
   const TOM_OF_KEY: Record<number, TomId> = { 41: 'tom_floor', 43: 'tom_floor', 45: 'tom_mid', 47: 'tom_mid', 48: 'tom_high', 50: 'tom_high' };
   const tomLabels = { unknownKit: { right: 0, total: 0 }, knownKit: { right: 0, total: 0 } };
@@ -165,7 +212,7 @@ if (process.argv[2] === 'build') {
   for (const drummer of drummers) {
     const trainLoops = loops.filter((l) => l.drummer !== drummer);
     const trainEx = trainLoops.flatMap((l) => examplesByLoop.get(l)!);
-    const model = await train(trainEx);
+    const model = await train(process.argv[3] === 'loops-only' ? trainEx : [...trainEx, ...examplesOf(songLoops)]);
     const thresholds = tuneThresholds(model, trainEx, trainLoops);
     for (const loop of loops.filter((l) => l.drummer === drummer)) {
       const ex = examplesByLoop.get(loop)!;

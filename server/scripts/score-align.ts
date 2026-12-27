@@ -38,10 +38,9 @@ function stop(message: string): never {
 if (!process.argv[2]) stop('Usage: npx tsx scripts/score-align.ts ../training_data/<song>');
 const dir = resolve(process.argv[2]);
 if (!existsSync(join(dir, 'labels.json'))) stop('No labels.json yet: run scripts/score-compile.ts on this song first.');
-const info = JSON.parse(readFileSync(join(dir, 'info.json'), 'utf8')) as { sources: { local?: string } };
-if (!info.sources.local) stop('info.json has no sources.local: put the audio file in the song folder and write its name there.');
-const audioPath = join(dir, info.sources.local);
-if (!existsSync(audioPath)) stop(`Audio file not found: ${audioPath}`);
+const AUDIO = 'input.mp3';
+const audioPath = join(dir, AUDIO);
+if (!existsSync(audioPath)) stop(`Audio file not found: put the song in ${audioPath}`);
 
 const labels = JSON.parse(readFileSync(join(dir, 'labels.json'), 'utf8')) as Labels;
 const audio = await decodeMono(audioPath, ALIGN_SR);
@@ -76,7 +75,7 @@ const dead = Object.fromEntries(
 writeFileSync(
   join(dir, 'aligned.json'),
   JSON.stringify({
-    audio: info.sources.local,
+    audio: AUDIO,
     transposition: alignment.transposition,
     steady: alignment.steady,
     beats: alignment.beats.map((t) => (t === null ? null : round(t))),

@@ -1,0 +1,232 @@
+/**
+ * Trains the note models (src/note-model.ts) on songs whose score is known.
+ *
+ *   npx tsx scripts/note-train.ts eval bass     # accuracy on bars the model was not trained on
+ *   npx tsx scripts/note-train.ts build bass    # train on everything, update src/note-models.json
+ */
+import '../src/tfshim';
+import * as tf from '@tensorflow/tfjs-node';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { decodeMono } from '../src/audio';
+import { decodeNotes, FEATURES, frameTime, NOTE_RANGES, noteFeatures, noteInputs, notePosteriors, type NoteInputs, type NoteModel, type TrainedPart } from '../src/note-model';
+import type { Note } from '../src/parts';
+import { noteActivations } from '../src/transcribe';
+import { groupBars, listSongs, type LabelledNote } from './songs';
+
+const MODELS = new URL('../src/note-models.json', import.meta.url);
+const SCORE_PART: Record<TrainedPart, string> = { vocals: 'vocal', lead_guitar: 'guitar2', rhythm_guitar: 'guitar1', bass: 'bass' };
+const SR = 22050;
+const FOLDS = 4;
+/** The songs are also learned higher and faster, lower and slower, so that nothing hangs on their own key and tempo. */
+const TRANSPOSITIONS = [0, -3, 3];
+/** Target around the frame a note starts in: neighbours are nearly right. */
+const ONSET_SHAPE: [number, number][] = [[-2, 0.3], [-1, 0.8], [0, 1], [1, 0.8], [2, 0.3]];
+
+const [mode, id] = process.argv.slice(2) as [string, TrainedPart];
+if (!['eval', 'build'].includes(mode) || !NOTE_RANGES[id]) {
+  console.error(`Usage: npx tsx scripts/note-train.ts eval|build ${Object.keys(NOTE_RANGES).join('|')}`);
+  process.exit(1);
+}
+const range = NOTE_RANGES[id];
+const pitches = range.maxPitch - range.minPitch + 1;
+
+interface Take {
+  inputs: NoteInputs;
+  notes: LabelledNote[];
+  onsets: Float32Array;
+  holds: Float32Array;
+  group: (time: number) => number;
+  original: boolean;
+}
+
+function resample(audio: Float32Array, rate: number): Float32Array {
+  return Float32Array.from({ length: Math.floor(audio.length / rate) }, (_, i) => {
+    const at = i * rate;
+    const k = Math.floor(at);
+    return audio[k] + (at - k) * ((audio[k + 1] ?? 0) - audio[k]);
+  });
+}
+
+function targets(notes: LabelledNote[], frames: number) {
+  const onsets = new Float32Array(frames * pitches);
+  const holds = new Float32Array(frames * pitches);
+  const times = Float64Array.from({ length: frames }, (_, f) => frameTime(f));
+  const frameAt = (time: number) => {
+    let f = Math.max(0, Math.round((time * SR) / 256));
+    while (f < frames - 1 && Math.abs(times[f + 1] - time) < Math.abs(times[f] - time)) f++;
+    return Math.min(frames - 1, f);
+  };
+  for (const n of notes) {
+    const p = n.pitch - range.minPitch;
+    if (p < 0 || p >= pitches) continue;
+    const start = frameAt(n.time);
+    for (const [d, v] of ONSET_SHAPE) {
+      const i = (start + d) * pitches + p;
+      if (start + d >= 0 && start + d < frames) onsets[i] = Math.max(onsets[i], v);
+    }
+    for (let f = start; f < frameAt(n.time + n.duration); f++) holds[f * pitches + p] = 1;
+  }
+  return { onsets, holds };
+}
+
+async function loadTakes(): Promise<Take[]> {
+  const takes: Take[] = [];
+  for (const song of listSongs()) {
+    let notes = song.parts[SCORE_PART[id]] ?? [];
+    if (!notes.length) continue;
+    // One voice at a time: harmonies sung with the melody would only confuse it.
+    if (range.polyphony === 1) notes = notes.filter((n) => !notes.some((o) => o.time === n.time && o.pitch > n.pitch));
+    const audio = await decodeMono(song.stem(id), SR);
+    const group = groupBars(song, notes, FOLDS);
+    for (const semitones of TRANSPOSITIONS) {
+      const rate = 2 ** (semitones / 12);
+      const moved = semitones ? resample(audio, rate) : audio;
+      const movedNotes = notes.map((n) => ({ time: n.time / rate, duration: n.duration / rate, pitch: n.pitch + semitones }));
+      const inputs = noteInputs(moved, await noteActivations(moved));
+      takes.push({ inputs, notes: movedNotes, ...targets(movedNotes, inputs.frames), group: (t) => group(t * rate), original: !semitones });
+    }
+  }
+  return takes;
+}
+
+async function train(takes: Take[], use: (group: number) => boolean): Promise<Untuned> {
+  // Nearly all frames are silent for nearly all pitches: keep every start, some of the rest, few of the obvious.
+  let seed = 1;
+  const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
+  const picked: [Take, number][] = [];
+  for (const take of takes) {
+    const { inputs, onsets, holds } = take;
+    const share = 1 / takes.length;
+    for (let f = 0; f < inputs.frames; f++) {
+      if (!use(take.group(frameTime(f)))) continue;
+      for (let p = 0; p < pitches; p++) {
+        const i = f * pitches + p;
+        const key = p + range.minPitch - 21;
+        const hinted = inputs.activations[f * 176 + key] > 0.15 || inputs.activations[f * 176 + 88 + key] > 0.1;
+        const keep = onsets[i] > 0 ? 1 : (holds[i] ? 0.5 : hinted ? 0.7 : 0.06) * Math.min(1, 2 * share);
+        if (random() < keep) picked.push([take, i]);
+      }
+    }
+  }
+  const x = new Float32Array(picked.length * FEATURES);
+  const y = new Float32Array(picked.length * 2);
+  picked.forEach(([take, i], j) => {
+    noteFeatures(take.inputs, Math.floor(i / pitches), (i % pitches) + range.minPitch, x, j * FEATURES);
+    y[2 * j] = take.onsets[i];
+    y[2 * j + 1] = take.holds[i];
+  });
+  const mean = new Array<number>(FEATURES).fill(0);
+  const std = new Array<number>(FEATURES).fill(0);
+  for (let i = 0; i < x.length; i++) mean[i % FEATURES] += x[i] / picked.length;
+  for (let i = 0; i < x.length; i++) std[i % FEATURES] += (x[i] - mean[i % FEATURES]) ** 2 / picked.length;
+  for (let k = 0; k < FEATURES; k++) std[k] = Math.sqrt(std[k]) || 1;
+  for (let i = 0; i < x.length; i++) x[i] = (x[i] - mean[i % FEATURES]) / std[i % FEATURES];
+
+  const model = tf.sequential({
+    layers: [
+      tf.layers.dense({ inputShape: [FEATURES], units: 64, activation: 'relu', kernelRegularizer: tf.regularizers.l2({ l2: 1e-4 }) }),
+      tf.layers.dropout({ rate: 0.2 }),
+      tf.layers.dense({ units: 32, activation: 'relu' }),
+      tf.layers.dense({ units: 2, activation: 'sigmoid' }),
+    ],
+  });
+  model.compile({ optimizer: tf.train.adam(1e-3), loss: 'binaryCrossentropy' });
+  const xs = tf.tensor2d(x, [picked.length, FEATURES]);
+  const ys = tf.tensor2d(y, [picked.length, 2]);
+  await model.fit(xs, ys, { epochs: 8, batchSize: 512, shuffle: true, verbose: 0 });
+  const round = (v: number) => Math.round(v * 1e4) / 1e4;
+  const layers = model.layers
+    .filter((l) => l.getClassName() === 'Dense')
+    .map((l) => {
+      const [kernel, bias] = l.getWeights();
+      return { kernel: (kernel.arraySync() as number[][]).map((r) => r.map(round)), bias: Array.from(bias.dataSync(), round) };
+    });
+  xs.dispose();
+  ys.dispose();
+  model.dispose();
+  return { mean: mean.map(round), std: std.map(round), layers };
+}
+
+interface Counts {
+  right: number;
+  found: number;
+  written: number;
+}
+const f1 = (c: Counts) => (2 * c.right) / (c.found + c.written || 1);
+const add = (a: Counts, b: Counts): Counts => ({ right: a.right + b.right, found: a.found + b.found, written: a.written + b.written });
+const NONE: Counts = { right: 0, found: 0, written: 0 };
+
+/** A note counts when its pitch is right and it starts within 50 ms. */
+function compare(found: Note[], written: LabelledNote[]): Counts {
+  const used = new Set<LabelledNote>();
+  for (const n of found) {
+    const match = written.find((w) => !used.has(w) && w.pitch === n.pitch && Math.abs(w.time - n.start) <= 0.05);
+    if (match) used.add(match);
+  }
+  return { right: used.size, found: found.length, written: written.length };
+}
+
+function score(take: Take, notes: Note[], use: (group: number) => boolean): Counts {
+  return compare(notes.filter((n) => use(take.group(n.start))), take.notes.filter((n) => use(take.group(n.time))));
+}
+
+type Untuned = Omit<NoteModel, 'onsetThreshold' | 'holdThreshold'>;
+interface HeldOut {
+  take: Take;
+  fold: number;
+  posteriors: ReturnType<typeof notePosteriors>;
+}
+
+/** What models hear in the bars they were not trained on. */
+async function heldOut(takes: Take[]): Promise<HeldOut[]> {
+  const out: HeldOut[] = [];
+  for (let fold = 0; fold < FOLDS; fold++) {
+    const model = await train(takes, (g) => g !== fold);
+    for (const take of takes.filter((t) => t.original)) out.push({ take, fold, posteriors: notePosteriors(take.inputs, model as NoteModel, range) });
+  }
+  return out;
+}
+
+const noteScore = (heard: HeldOut[], onsetThreshold: number) =>
+  heard.map(({ take, fold, posteriors }) => score(take, decodeNotes(posteriors, range, { onsetThreshold, holdThreshold: 0.4 }), (g) => g === fold)).reduce(add, NONE);
+
+/** Frames in which a pitch sounds, found and written. */
+function holdScore(heard: HeldOut[], threshold: number): Counts {
+  const c = { ...NONE };
+  for (const { take, fold, posteriors } of heard)
+    for (let f = 0; f < take.inputs.frames; f++) {
+      if (take.group(frameTime(f)) !== fold) continue;
+      for (let i = f * pitches; i < (f + 1) * pitches; i++) {
+        const found = posteriors.holds[i] >= threshold;
+        if (found) c.found++;
+        if (take.holds[i]) c.written++;
+        if (found && take.holds[i]) c.right++;
+      }
+    }
+  return c;
+}
+
+/**
+ * Thresholds must come from bars the model has not seen: it is overconfident on the others. On a new song it is less
+ * sure still, so of the thresholds that do about equally well the lowest is taken.
+ */
+function pickThreshold(name: string, options: number[], scoreAt: (t: number) => Counts): number {
+  const scores = options.map((t) => f1(scoreAt(t)));
+  console.log(`${id} ${name}: ${options.map((t, i) => `${t}: ${(100 * scores[i]).toFixed(0)}%`).join('  ')}`);
+  return options[scores.findIndex((v) => v >= Math.max(...scores) - 0.015)];
+}
+
+const takes = await loadTakes();
+if (!takes.length) throw new Error(`No song in training_data has an aligned "${SCORE_PART[id]}" part and stems in the app.`);
+const heard = await heldOut(takes);
+const onsetThreshold = pickThreshold('onset', [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5], (t) => noteScore(heard, t));
+const holdThreshold = pickThreshold('hold', [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5], (t) => holdScore(heard, t));
+const total = noteScore(heard, onsetThreshold);
+const percent = (v: number) => `${(100 * v).toFixed(0)}%`;
+console.log(`${id}: bars not trained on: precision ${percent(total.right / total.found)}, recall ${percent(total.right / total.written)}, F1 ${percent(f1(total))}`);
+if (mode === 'build') {
+  const model: NoteModel = { ...(await train(takes, () => true)), onsetThreshold, holdThreshold };
+  const models = existsSync(MODELS) ? JSON.parse(readFileSync(MODELS, 'utf8')) : {};
+  writeFileSync(MODELS, JSON.stringify({ ...models, [id]: model }) + '\n');
+  console.log(`${id}: onset ${onsetThreshold}, hold ${holdThreshold}, wrote src/note-models.json`);
+}
