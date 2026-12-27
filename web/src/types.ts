@@ -1,0 +1,101 @@
+// Mirrors server/src/pipeline.ts and server/src/jobs.ts.
+
+export type StemId = 'drums' | 'bass' | 'other' | 'vocals' | 'guitar' | 'piano' | 'lead_guitar' | 'rhythm_guitar';
+
+/** Instrument roles in score order, with display names. */
+export const INSTRUMENTS: { id: StemId; name: string }[] = [
+  { id: 'vocals', name: 'Vocals' },
+  { id: 'lead_guitar', name: 'Lead guitar' },
+  { id: 'rhythm_guitar', name: 'Rhythm guitar' },
+  { id: 'guitar', name: 'Guitar' },
+  { id: 'piano', name: 'Piano' },
+  { id: 'other', name: 'Other (keys, synths, strings…)' },
+  { id: 'bass', name: 'Bass' },
+  { id: 'drums', name: 'Drums' },
+];
+export type Stage = 'queued' | 'decoding' | 'separating' | 'encoding' | 'transcribing' | 'scoring' | 'done';
+export type KeyMode = 'major' | 'minor';
+
+export interface ScoreSettings {
+  bpm: number;
+  beatOffset: number;
+  keyFifths: number;
+  keyMode: KeyMode;
+  subdivision?: 2 | 4;
+}
+
+export type TomId = 'tom_high' | 'tom_mid' | 'tom_floor';
+export type CymbalId = 'hihat' | 'ride' | 'crash';
+
+export const TOMS: { id: TomId; name: string }[] = [
+  { id: 'tom_high', name: 'Rack tom (high)' },
+  { id: 'tom_mid', name: 'Rack tom 2 (mid)' },
+  { id: 'tom_floor', name: 'Floor tom' },
+];
+
+export const CYMBALS: { id: CymbalId; name: string }[] = [
+  { id: 'hihat', name: 'Hi-hat' },
+  { id: 'ride', name: 'Ride' },
+  { id: 'crash', name: 'Crash' },
+];
+
+export interface ProcessingPlan {
+  lineup: StemId[];
+  instruments: StemId[];
+  drumToms: TomId[];
+  drumCymbals: CymbalId[];
+  bpm: number | null;
+  keyFifths: number | null;
+  keyMode: KeyMode | null;
+  rhythm: 'sixteenth' | 'eighth';
+}
+
+export const DEFAULT_PLAN: ProcessingPlan = { lineup: [], instruments: [], drumToms: [], drumCymbals: [], bpm: null, keyFifths: null, keyMode: null, rhythm: 'sixteenth' };
+
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface StemInfo {
+  id: StemId;
+  name: string;
+  color: string;
+  file: string;
+  levelDb: number;
+  active: boolean;
+  peaks: number[];
+}
+
+export interface PartOutput {
+  id: StemId;
+  name: string;
+  noteCount: number;
+  musicxml: string;
+  midi: string;
+}
+
+export interface JobResult {
+  durationSec: number;
+  stems: StemInfo[];
+  parts: PartOutput[];
+  full: { musicxml: string; midi: string } | null;
+  timelineOrigin: number;
+  detected: ScoreSettings & { keyName: string };
+  settings: ScoreSettings & { keyName: string };
+  revision: number;
+}
+
+export interface Job {
+  id: string;
+  title: string;
+  fileName: string;
+  createdAt: string;
+  status: 'queued' | 'processing' | 'done' | 'error';
+  stage: Stage;
+  progress: number;
+  error?: string;
+  plan?: ProcessingPlan;
+  conversation?: ChatMessage[];
+  result?: JobResult;
+}

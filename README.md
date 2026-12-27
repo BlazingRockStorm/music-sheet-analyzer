@@ -1,0 +1,135 @@
+# Music Sheet Analyzer
+
+A local, Moises-style tool: upload a song, split it into instrument stems, and turn each stem into sheet music.
+
+- **Stem separation:** vocals, guitar, piano, bass, drums, other ([HT-Demucs 6-stem](https://huggingface.co/StemSplitio/htdemucs-6s-onnx), ONNX, MIT)
+- **Transcription:** polyphonic notes via Spotify's [Basic Pitch](https://github.com/spotify/basic-pitch-ts); drums via onset detection plus a small hit classifier (kick, snare, hi-hat, 3 toms, ride, crash), written in standard drum-kit notation (hands stems up, feet stems down)
+- **Analysis:** tempo, downbeat and key detection
+- **Output:** MusicXML and MIDI per instrument plus a full score, rendered in the browser with [OpenSheetMusicDisplay](https://opensheetmusicdisplay.org/)
+- **Player:** stem mixer with mute / solo / volume, waveforms, and a cursor that follows playback on the sheet
+- **Mixdowns:** download what you currently hear as one MP3 (mute the vocals for an instrumental, solo bass + drums for
+  a rhythm-section track); mixes are cached on the server for 3 hours
+- **AI instructions:** on the New song screen, chat with an assistant (Claude) to describe the band (e.g. lead + rhythm
+  guitar, bass, drums), tempo, key, which instruments get sheets, or simpler rhythms, or set the plan by hand.
+  **Edit instructions** re-runs an existing song with a new plan.
+
+Audio processing runs entirely on your machine; only the chat messages on the New song screen are sent to the Anthropic API. It is TypeScript end to end: Node (Fastify) API + React (Vite) UI.
+
+## Requirements
+
+- Node.js 22+
+- ffmpeg on `PATH` (`brew install ffmpeg`)
+- ~4 GB free RAM while a song is processing
+- Optional: an [Anthropic API key](https://console.anthropic.com/) for the AI assistant
+
+## Getting started
+
+```sh
+npm install
+npm run setup   # downloads the separation model (~258 MB) into models/
+npm run dev     # API on :5174, UI on http://localhost:5173
+```
+
+To enable the AI assistant, copy `.env.example` to `.env`, set `ANTHROPIC_API_KEY`, and restart `npm run dev`.
+Without a key the chat is disabled and songs are processed with automatic settings.
+
+Production-style (single port, serves the built UI):
+
+```sh
+npm run build
+npm start       # http://127.0.0.1:5174
+```
+
+## How it works
+
+```
+upload ─► ffmpeg decode (44.1 kHz stereo)
+       ─► HT-Demucs: 7.8 s chunks, 25% overlap-add ─► 6 stems (MP3 + waveform peaks)
+       ─► per active stem, 22.05 kHz mono:
+            pitched ─► Basic Pitch ─► note events
+            drums   ─► onsets ─► classifier ─► kick / snare / hi-hat / toms / ride / crash
+       ─► tempo + downbeat (onset autocorrelation), key (Krumhansl–Schmuckler)
+       ─► quantize to a 16th grid ─► MusicXML + MIDI
+```
+
+**Instructions → plan.** Each chat message goes to Claude Opus 5 with the current plan; it answers with a
+short reply and an updated plan (structured output): instruments to transcribe, tempo, key, and rhythm detail
+(sixteenth or eighth grid). It only sets values you actually state and says so when a request isn't supported
+(e.g. 3/4 time, tabs, lyrics). A stated tempo skips tempo detection but still finds the downbeat.
+
+**Band lineup.** The separation model only knows six stems, so a described lineup is mapped onto them: without a
+singer the "vocals" stem becomes the lead instrument (that is where a guitar melody usually lands), rhythm/generic
+guitar takes the guitar stem, stems nobody claims (e.g. piano bleed) are folded into the rhythm part, and lead and
+rhythm guitar share the guitar stem when there is also a singer. Then the guitar stem is split by stereo position
+(band mixes usually put the lead in the centre and double-tracked rhythm guitars left and right), each half is
+transcribed on its own, and the halves are swapped if the centre turns out to be the one playing chords. Guitars
+mixed on top of each other in the centre can't be separated this way.
+
+**Drums.** Every drum onset is described by its per-band attack and decay and classified by a small neural
+network (multi-label, so kick + hi-hat on the same beat both count). Toms are one class and are split into high / mid /
+floor by pitch within the song. The network is trained by `scripts/drum-train.ts` on real acoustic drum recordings with
+ground truth: the "Drummer" Apple Loops that ship with GarageBand/Logic embed the performance as MIDI. Scored on drummers
+held out from training (F1): kick 0.80, snare 0.70, hi-hat 0.54, ride 0.36, toms 0.27; crashes are only written when the
+classifier is very confident. Retraining needs those loops installed (`/Library/Audio/Apple Loops/Apple/13 Drummer`).
+
+Telling the app the **drum kit** (which toms, which cymbals) helps: toms are then clustered into exactly that many drums
+by pitch (correct drum 29% → 43–47% on the loops), and hi-hat/ride detections become the cymbal the drummer has
+(F1 hi-hat 0.52 → 0.56, ride 0.33 → 0.39).
+
+**Tempo.** Onset autocorrelation picks the beat period, refined against the whole song's beat grid. Slow songs with
+steady eighth notes often autocorrelate at double tempo, so the half tempo is checked: with beats anchored on the kick,
+a real backbeat snare between them keeps the fast tempo, while quieter in-between hits (hi-hats) mean the slow one.
+
+**Guitars.** Distorted guitars ring strong harmonics that pitch detection reports as extra high notes, so guitar
+parts are capped at 1400 Hz and notes that start together with a louder note exactly an overtone interval below
+(octave + fifth, two octaves, …) are dropped. Played octaves are kept.
+
+Stems quieter than −24 dB relative to the mix are treated as absent and get no sheet.
+Raw notes are kept in `analysis.json`, so **Tempo & key** in the UI regenerates sheets instantly
+(useful when the tempo is detected at half/double speed or bar lines are offset).
+
+On an Apple M4, a 4:21 song takes ~110 s and an 8-minute song ~250 s. Separation dominates; CoreML
+cannot compile this model, so it runs on the CPU.
+
+## Project layout
+
+```
+server/src/
+  index.ts        HTTP API (upload, jobs, rescore, file serving)
+  jobs.ts         job store + sequential processing queue (data/jobs/<id>/)
+  pipeline.ts     end-to-end processing, sheet (re)generation
+  plan.ts         processing plan schema (shared by the assistant, upload and pipeline)
+  lineup.ts       maps a described band lineup onto the six separation stems
+  stereo.ts       splits a stem into centre and sides (lead vs rhythm guitar)
+  assistant.ts    Claude call that turns chat instructions into a plan
+  separate.ts     HT-Demucs ONNX inference with overlap-add
+  transcribe.ts   Basic Pitch inference + windowed note decoding
+  drums.ts        drum onsets, hit classifier inference, tom pitch split (model: drum-model.json)
+  analysis.ts     tempo / downbeat / key detection
+  score.ts        quantization and MusicXML writer
+  midi.ts         MIDI writer
+  parts.ts        instrument definitions (clefs, ranges, MIDI programs)
+server/scripts/
+  download-model.ts   fetch the separation model
+  drum-train.ts       train/evaluate the drum classifier on GarageBand/Logic Drummer loops
+web/src/
+  App.tsx, components/   UI (sidebar, new song + chat, progress, mixer, sheet viewer)
+  useMixer.ts            synced multi-stem playback
+```
+
+```sh
+npm test -w server   # quantization, notation, tempo and key unit tests
+npm run typecheck
+```
+
+## Limitations
+
+- Transcriptions of full mixes are a starting point, not finished notation: expect octave errors,
+  extra notes from bleed between stems, and simplified rhythms. Open the MusicXML in MuseScore to edit it.
+- Assumes 4/4 and a steady tempo; no triplets, tuplets or tempo changes. Automatic tempo can still land on double or
+  half the real value; state the tempo in the chat or use ½× / 2× under **Tempo & key**.
+- Drum transcription covers kick, snare, hi-hat, toms, ride and crash, but only kick and snare are dependable; hi-hat vs
+  ride and the tom split are often wrong, crashes are frequently missed, and pedal hi-hat, open hi-hat and ghost-note
+  detail aren't written.
+- Rendering the full score of a long song takes several seconds in the browser.
+- Songs are limited to 10 minutes and 300 MB; one song is processed at a time.

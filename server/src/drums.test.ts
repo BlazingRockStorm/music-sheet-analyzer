@@ -1,0 +1,28 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { decodeDrumHits, labelToms, MODEL_CLASSES, type OnsetExample } from './drums';
+
+test('toms are split by pitch; a known kit fixes how many drums there are', () => {
+  // Two rack-tom pitches close together (~1.1×) and a floor tom far below.
+  const pitches = [150, 165, 150, 90, 92, 165];
+  assert.deepEqual(labelToms(pitches), ['tom_high', 'tom_high', 'tom_high', 'tom_floor', 'tom_floor', 'tom_high']);
+  // 150 and 165 Hz are less than a tone apart: one drum, even on a three-tom kit.
+  assert.deepEqual(labelToms(pitches, ['tom_high', 'tom_mid', 'tom_floor']), ['tom_high', 'tom_high', 'tom_high', 'tom_floor', 'tom_floor', 'tom_high']);
+  assert.deepEqual(labelToms([100, 150, 225, 100, 150, 225], ['tom_high', 'tom_mid', 'tom_floor']), ['tom_floor', 'tom_mid', 'tom_high', 'tom_floor', 'tom_mid', 'tom_high']);
+  assert.deepEqual(labelToms([95, 96, 97], ['tom_high', 'tom_floor']), ['tom_floor', 'tom_floor', 'tom_floor']);
+  // Spread-out detections with a few outliers still form two balanced groups for a two-tom kit.
+  const spread = [200, 210, 220, 205, 215, 60, 95, 100, 105, 98, 102, 400];
+  assert.deepEqual(labelToms(spread, ['tom_high', 'tom_floor']), [...Array(5).fill('tom_high'), ...Array(6).fill('tom_floor'), 'tom_high']);
+});
+
+test('known cymbals turn hi-hat/ride detections into the cymbal the drummer has', () => {
+  const onset = (time: number): OnsetExample => ({ time, x: new Float32Array(), level: 1, lowPitch: 100 });
+  const probs = (p: Partial<Record<(typeof MODEL_CLASSES)[number], number>>) => MODEL_CLASSES.map((c) => p[c] ?? 0);
+  const thresholds = { kick: 0.5, snare: 0.5, hihat: 0.5, tom: 0.5, ride: 0.5, crash: 0.5 };
+  const onsets = [onset(0), onset(0.5), onset(1)];
+  const p = [probs({ kick: 0.9, ride: 0.7 }), probs({ hihat: 0.8 }), probs({ crash: 0.95 })];
+  const pieces = (kit?: Parameters<typeof decodeDrumHits>[3]) => decodeDrumHits(onsets, p, thresholds, kit).map((h) => `${h.piece}@${h.time}`);
+  assert.deepEqual(pieces(), ['kick@0', 'ride@0', 'hihat@0.5', 'crash@1']);
+  assert.deepEqual(pieces({ toms: [], cymbals: ['hihat', 'crash'] }), ['kick@0', 'hihat@0', 'hihat@0.5', 'crash@1']);
+  assert.deepEqual(pieces({ toms: [], cymbals: ['ride'] }), ['kick@0', 'ride@0', 'ride@0.5']);
+});

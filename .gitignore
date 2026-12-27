@@ -1,0 +1,9 @@
+node_modules/
+dist/
+data/
+models/*.onnx
+models/*.part
+.DS_Store
+.scratch/
+.dev.log
+.env

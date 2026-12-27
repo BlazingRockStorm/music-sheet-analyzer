@@ -1,0 +1,142 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { detectKey, estimateTempo, keyFromFifths } from './analysis';
+import { PARTS, type Note } from './parts';
+import { buildMusicXml, makeTimeline, splitDuration, staffEvents, type ScoreSettings } from './score';
+
+const piano = PARTS.find((p) => p.id === 'piano')!;
+const vocals = PARTS.find((p) => p.id === 'vocals')!;
+const settings: ScoreSettings = { bpm: 120, beatOffset: 0, keyFifths: 0, keyMode: 'major' };
+const note = (pitch: number, start: number, duration: number, velocity = 0.8): Note => ({ pitch, start, duration, velocity });
+
+test('splitDuration keeps long values on strong positions', () => {
+  assert.deepEqual(splitDuration(0, 16).map((v) => v[1]), ['whole']);
+  assert.deepEqual(splitDuration(0, 6).map((v) => v[0]), [6]);
+  // A quarter's worth starting on the "e" of beat 1 is split rather than notated as an off-beat quarter.
+  assert.deepEqual(splitDuration(1, 4).map((v) => v[0]), [3, 1]);
+  assert.equal(splitDuration(3, 13).reduce((s, v) => s + v[0], 0), 13);
+});
+
+test('notes are quantized onto a 16th grid and split into piano staves', () => {
+  const notes = [note(72, 0.01, 0.2), note(48, 0.0, 1.0), note(76, 0.26, 0.2)];
+  const tl = makeTimeline(settings, [{ def: piano, notes }]);
+  const treble = staffEvents({ def: piano, notes }, piano.staves[0], tl);
+  const bass = staffEvents({ def: piano, notes }, piano.staves[1], tl);
+  // 120 BPM -> a 16th is 0.125 s.
+  assert.deepEqual(treble, [
+    { start: 0, end: 2, pitches: [72] },
+    { start: 2, end: 4, pitches: [76] },
+  ]);
+  assert.deepEqual(bass, [{ start: 0, end: 8, pitches: [48] }]);
+});
+
+test('short gaps close up but real rests stay', () => {
+  const notes = [note(60, 0, 0.3), note(62, 0.5, 0.2), note(64, 1.5, 0.25)];
+  const tl = makeTimeline(settings, [{ def: vocals, notes }]);
+  assert.deepEqual(
+    staffEvents({ def: vocals, notes }, vocals.staves[0], tl).map((e) => [e.start, e.end]),
+    [[0, 4], [4, 6], [12, 14]],
+  );
+});
+
+test('monophonic parts keep only the loudest note of a chord', () => {
+  const notes = [note(60, 0, 0.5, 0.4), note(64, 0, 0.5, 0.9)];
+  const tl = makeTimeline(settings, [{ def: vocals, notes }]);
+  assert.deepEqual(staffEvents({ def: vocals, notes }, vocals.staves[0], tl)[0].pitches, [64]);
+});
+
+test('notes that start before the downbeat get a pickup bar', () => {
+  const tl = makeTimeline({ ...settings, beatOffset: 1.5 }, [{ def: vocals, notes: [note(60, 1.0, 0.5)] }]);
+  assert.equal(tl.origin, -0.5);
+});
+
+test('MusicXML ties notes across bar lines and fills rests', () => {
+  const xml = buildMusicXml('Test', [{ def: vocals, notes: [note(67, 1.5, 1.0)] }], settings);
+  assert.match(xml, /<measure number="2">/);
+  assert.equal(xml.match(/<tie type="start"\/>/g)?.length, 1);
+  assert.equal(xml.match(/<tie type="stop"\/>/g)?.length, 1);
+  assert.match(xml, /<rest\/><duration>12<\/duration>/);
+});
+
+test('key detection finds C major and A minor scales', () => {
+  const scale = (pcs: number[], tonicWeight: number[]) =>
+    pcs.map((pc, i) => note(60 + pc, i, 1 + tonicWeight[i]));
+  assert.equal(detectKey(scale([0, 2, 4, 5, 7, 9, 11], [3, 0, 2, 0, 2, 0, 0])).name, 'C major');
+  assert.equal(detectKey(scale([9, 11, 0, 2, 4, 5, 7], [3, 0, 2, 0, 2, 0, 0])).name, 'A minor');
+  assert.equal(keyFromFifths(-3, 'major').name, 'Eb major');
+  assert.equal(keyFromFifths(3, 'minor').name, 'F# minor');
+});
+
+test('tempo estimation locks onto a click track', () => {
+  const sr = 22050;
+  const bpm = 96;
+  const audio = new Float32Array(sr * 20);
+  const beat = (60 / bpm) * sr;
+  for (let b = 0; b * beat < audio.length; b++) {
+    const start = Math.round(0.3 * sr + b * beat);
+    const accent = b % 4 === 0;
+    for (let i = 0; i < 2000 && start + i < audio.length; i++) {
+      const env = Math.exp(-i / 300);
+      audio[start + i] += env * (accent ? Math.sin((2 * Math.PI * 60 * i) / sr) : 0.5 * Math.sin((2 * Math.PI * 2000 * i) / sr));
+    }
+  }
+  const tempo = estimateTempo(audio, sr);
+  assert.equal(tempo.bpm, bpm);
+  const measureSec = (4 * 60) / bpm;
+  const phaseError = (((tempo.beatOffset - 0.3) % measureSec) + measureSec) % measureSec;
+  assert.ok(Math.min(phaseError, measureSec - phaseError) < 0.03, `downbeat off by ${phaseError}s`);
+});
+
+/** Synthetic drum loop: kick on 1 and 3, snare (330 Hz body + noise) on 2 and 4, closed hi-hat on every eighth. */
+function drumLoop(bpm: number, seconds: number, sr = 22050): Float32Array {
+  const audio = new Float32Array(sr * seconds);
+  const beat = (60 / bpm) * sr;
+  const hit = (at: number, freq: number, amp: number, decay: number, noise = false) => {
+    for (let i = 0; i < 3000 && at + i < audio.length; i++) {
+      const env = amp * Math.exp(-i / decay);
+      audio[at + i] += env * (noise ? Math.random() * 2 - 1 : Math.sin((2 * Math.PI * freq * i) / sr));
+    }
+  };
+  for (let b = 0; b * beat < audio.length; b++) {
+    const at = Math.round(0.5 * sr + b * beat);
+    if (b % 2 === 0) hit(at, 55, 1, 600);
+    else {
+      hit(at, 330, 0.6, 300);
+      hit(at, 0, 0.6, 400, true);
+    }
+    hit(at, 0, 0.15, 60, true);
+    hit(Math.round(at + beat / 2), 0, 0.15, 60, true);
+  }
+  return audio;
+}
+
+test('slow songs with eighth-note hi-hats are not doubled', () => {
+  assert.equal(estimateTempo(drumLoop(78, 30), 22050).bpm, 78);
+});
+
+test('fast songs keep their tempo', () => {
+  assert.equal(estimateTempo(drumLoop(160, 30), 22050).bpm, 160);
+});
+
+test('a tempo hint fixes the BPM and still finds the downbeat', () => {
+  const tempo = estimateTempo(drumLoop(78, 30), 22050, 78);
+  assert.equal(tempo.bpm, 78);
+  const measureSec = (4 * 60) / 78;
+  // Kick on 1 and 3 makes beats 1 and 3 indistinguishable, so compare modulo half a bar.
+  const half = measureSec / 2;
+  const err = (((tempo.beatOffset - 0.5) % half) + half) % half;
+  assert.ok(Math.min(err, half - err) < 0.03, `downbeat off by ${err}s`);
+});
+
+test('drum notation follows the standard kit key: hands stem up, feet stem down', () => {
+  const drums = PARTS.find((p) => p.id === 'drums')!;
+  const hit = (pitch: number, start: number) => note(pitch, start, 0.1);
+  // One of every piece, a quarter note apart at 120 BPM.
+  const kit = [49, 42, 51, 50, 47, 38, 43, 36].map((p, i) => hit(p, i * 0.5));
+  const xml = buildMusicXml('Kit', [{ def: drums, notes: kit }], settings);
+  const notes = [...xml.matchAll(/<note>(?:<chord\/>)?<unpitched><display-step>(\w)<\/display-step><display-octave>(\d)<\/display-octave>.*?<stem>(\w+)<\/stem>(<notehead>x<\/notehead>)?/g)];
+  const written = notes.map(([, step, octave, stem, x]) => `${step}${octave}${x ? 'x' : ''}:${stem}`);
+  assert.deepEqual(written, ['A5x:up', 'G5x:up', 'F5x:up', 'E5:up', 'D5:up', 'C5:up', 'A4:up', 'F4:down']);
+  assert.match(xml, /<backup><duration>16<\/duration><\/backup>/);
+  assert.match(xml, /<note print-object="no"><rest/);
+});
