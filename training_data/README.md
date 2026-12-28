@@ -64,7 +64,7 @@ Script báo lỗi nếu có ô nhịp không đủ độ dài, trải các đo�
 | `[sections]` | `11: B verse`: đoạn bắt đầu ở ô 11, tên in trong sách, loại đoạn (`intro`, `verse`, `pre-chorus`, `chorus`, `interlude`, `bridge`, `outro`) |
 | `[uncertain]` | `phần ô: lý do`, những ô chưa chắc; nốt trong đó mang cờ `uncertain` |
 | `11: ...` | Nội dung ô 11 |
-| `11@2: ...` | Bản dùng từ lần chơi thứ hai trở đi ("2x" trong sách) |
+| `11@2: ...` | Bản dùng từ lần chơi thứ hai trở đi ("2x" trong sách); `@3`, `@4`... thay tiếp từ lần đó |
 | `45-48 = 11-14` | Chép lại các ô khác; `= guitar1:10` chép từ phần khác |
 | `A3` (bass) | Dây A, phím 3 |
 | `5-3` (guitar) | Dây 5, phím 3; `3-h5` bồi âm, `3-14^2` bend lên 2 nửa cung, `+` thêm quãng tám dưới |

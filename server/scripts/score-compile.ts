@@ -50,11 +50,12 @@ interface Label {
   bar: number;
   uncertain?: true;
 }
-/** The first list is what the first pass plays; `later` replaces it from the second pass on. */
+/** `first` is what the first pass plays; `later` holds what replaces it from a given pass on ("@2", "@3", ...). */
 interface Bar {
   first: string;
-  later?: string;
+  later: Map<number, string>;
 }
+const textOf = (bar: Bar, pass: number) => bar.later.get(Math.max(...[...bar.later.keys()].filter((from) => from <= pass))) ?? bar.first;
 interface Part {
   defs: Map<string, string>;
   bars: Map<number, Bar>;
@@ -219,28 +220,28 @@ function parseScore(text: string) {
       if ((m = /^include (\w+)$/.exec(line))) {
         for (const [k, v] of parts.get(m[1])?.defs ?? fail(where, 'unknown part')) part.defs.set(k, v);
       } else if ((m = /^def (\w+) = (.+)$/.exec(line))) part.defs.set(m[1], m[2]);
-      else if ((m = /^(\d+)(@2)?: (.+)$/.exec(line))) {
+      else if ((m = /^(\d+)(?:@(\d+))?: (.+)$/.exec(line))) {
         const n = Number(m[1]);
         const base = part.bars.get(n);
         if (m[2]) {
-          if (!base) fail(where, 'the first pass must come before @2');
-          base!.later = /^[+-]/.test(m[3]) ? `${base!.first} ${m[3]}` : m[3];
-        } else part.bars.set(n, { first: m[3] });
-      } else if ((m = /^([\d-]+)(@2)? = (?:(\w+):)?([\d-]+)((?: [+-]\S+)*)$/.exec(line))) {
+          if (!base) fail(where, 'the first pass must come before the later ones');
+          base!.later.set(Number(m[2]), /^[+-]/.test(m[3]) ? `${base!.first} ${m[3]}` : m[3]);
+        } else part.bars.set(n, { first: m[3], later: new Map() });
+      } else if ((m = /^([\d-]+)(?:@(\d+))? = (?:(\w+):)?([\d-]+)((?: [+-]\S+)*)$/.exec(line))) {
         const targets = range(m[1]);
         const sources = range(m[4]);
         const from = m[3] ? parts.get(m[3]) ?? fail(where, 'unknown part') : part;
         if (sources.length !== targets.length && sources.length !== 1) fail(where, 'ranges differ in length');
         targets.forEach((target, i) => {
           const source = from.bars.get(sources[sources.length === 1 ? 0 : i]) ?? fail(where, 'source bar is not defined yet');
-          if (m![2]) part.bars.get(target)!.later = source.first;
-          else part.bars.set(target, { first: source.first + m![5], later: m![5] ? undefined : source.later });
+          if (m![2]) (part.bars.get(target) ?? fail(where, 'the first pass must come before the later ones')).later.set(Number(m![2]), source.first);
+          else part.bars.set(target, { first: source.first + m![5], later: new Map(m![5] ? [] : source.later) });
         });
       } else fail(where, 'cannot read this line');
-      const key = /^[\d-]+(@2)?/.exec(line)?.[0];
+      const [key, bars, pass = ''] = /^([\d-]+)(@\d+)?/.exec(line) ?? [];
       if (key && name !== 'chords') {
-        for (const n of range(key.replace('@2', ''))) {
-          const id = `${n}${key.endsWith('@2') ? '@2' : ''}`;
+        for (const n of range(bars)) {
+          const id = `${n}${pass}`;
           if (defined.has(id)) fail(where, `bar ${id} is written twice`);
           defined.add(id);
         }
@@ -282,7 +283,7 @@ function compile(dir: string) {
     notateDrums(
       played.map(({ bar, pass }) => {
         const written = drums.bars.get(bar);
-        const text = (pass > 1 && written?.later) || written?.first || '';
+        const text = written ? textOf(written, pass) : '';
         const hits = [...parseDrums(`drums bar ${bar}`, text, lengthOf(bar))].flatMap(([piece, at]) => [...at].map((a) => ({ piece: piece as DrumPiece, at: a })));
         return { number: bar, pass, hits, ...(short.has(bar) ? { beats: 2 as const } : {}) };
       }),
@@ -303,7 +304,7 @@ function compile(dir: string) {
     played.forEach(({ bar, pass }, index) => {
       const written = part.bars.get(bar);
       if (!written) return;
-      const text = pass > 1 && written.later !== undefined ? written.later : written.first;
+      const text = textOf(written, pass);
       const where = `${name} bar ${bar}${pass > 1 ? ` (pass ${pass})` : ''}`;
       const origin = origins[index];
       const add = (start: number, length: number, pitch: number) =>
