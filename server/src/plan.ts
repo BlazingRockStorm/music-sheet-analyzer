@@ -53,7 +53,8 @@ export function normalizePlan(plan: ProcessingPlan): ProcessingPlan {
   };
 }
 
-export interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-}
+// CHAT OFF
+// export interface ChatMessage {
+//   role: 'user' | 'assistant';
+//   content: string;
+// }

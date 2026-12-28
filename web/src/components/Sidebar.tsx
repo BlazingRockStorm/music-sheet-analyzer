@@ -21,7 +21,7 @@ export function Sidebar({ jobs, selectedId, newActive, onSelect, onNew }: Props)
 
       <button type="button" className={`new-song-btn ${newActive ? 'active' : ''}`} onClick={onNew}>
         <span className="dropzone-title">+ New song</span>
-        <span className="dropzone-sub muted">Upload audio and add instructions</span>
+        <span className="dropzone-sub muted">Upload an audio file</span>
       </button>
 
       <nav className="job-list" aria-label="Songs">

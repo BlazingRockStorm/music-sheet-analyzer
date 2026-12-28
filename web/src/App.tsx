@@ -26,7 +26,8 @@ export function App() {
   const [loaded, setLoaded] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [setupIssues, setSetupIssues] = useState<string[]>([]);
-  const [assistantEnabled, setAssistantEnabled] = useState(false);
+  // CHAT OFF
+  // const [assistantEnabled, setAssistantEnabled] = useState(false);
   const [route, setRoute] = useState<Route>(routeFromHash);
 
   const refresh = useCallback(async () => {
@@ -47,7 +48,8 @@ export function App() {
         if (!h.ffmpeg) issues.push('ffmpeg is not installed — run `brew install ffmpeg`.');
         if (!h.model) issues.push('The separation model is missing — run `npm run setup`.');
         setSetupIssues(issues);
-        setAssistantEnabled(h.assistant);
+        // CHAT OFF
+        // setAssistantEnabled(h.assistant);
       })
       .catch(() => {});
   }, []);
@@ -88,7 +90,7 @@ export function App() {
         ))}
         {route.page === 'new' ? (
           <NewSong
-            assistantEnabled={assistantEnabled}
+            // CHAT OFF: assistantEnabled={assistantEnabled}
             onCreated={(job) => {
               upsert(job);
               go({ page: 'song', id: job.id });
@@ -97,7 +99,7 @@ export function App() {
         ) : route.page === 'edit' && selected ? (
           <NewSong
             key={selected.id}
-            assistantEnabled={assistantEnabled}
+            // CHAT OFF: assistantEnabled={assistantEnabled}
             job={selected}
             onCreated={(job) => {
               upsert(job);

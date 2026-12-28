@@ -1,26 +1,29 @@
 import { useEffect, useRef, useState } from 'react';
-import { askAssistant, reprocessJob, uploadSong } from '../api';
+import { /* CHAT OFF: askAssistant, */ reprocessJob, uploadSong } from '../api';
 import { formatTime } from '../format';
-import { CYMBALS, DEFAULT_PLAN, INSTRUMENTS, TOMS, type ChatMessage, type Job, type ProcessingPlan, type StemId } from '../types';
+import { CYMBALS, DEFAULT_PLAN, INSTRUMENTS, TOMS, /* CHAT OFF: type ChatMessage, */ type Job, type ProcessingPlan, type StemId } from '../types';
 
 const MAJOR_KEYS = ['Cb', 'Gb', 'Db', 'Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#'];
 const MINOR_KEYS = ['Ab', 'Eb', 'Bb', 'F', 'C', 'G', 'D', 'A', 'E', 'B', 'F#', 'C#', 'G#', 'D#', 'A#'];
 
-const SUGGESTIONS = ['The song is 78 BPM', 'Two guitars (lead and rhythm), bass and drums, no vocals', 'Only the bass part', 'Keep the rhythms simple'];
+// CHAT OFF
+// const SUGGESTIONS = ['The song is 78 BPM', 'Two guitars (lead and rhythm), bass and drums, no vocals', 'Only the bass part', 'Keep the rhythms simple'];
 
 interface Props {
-  assistantEnabled: boolean;
+  // CHAT OFF
+  // assistantEnabled: boolean;
   /** When set, the screen re-runs this already-uploaded song instead of uploading a new one. */
   job?: Job;
   onCreated: (job: Job) => void;
   onCancel?: () => void;
 }
 
-export function NewSong({ assistantEnabled, job, onCreated, onCancel }: Props) {
+export function NewSong({ /* CHAT OFF: assistantEnabled, */ job, onCreated, onCancel }: Props) {
   const [file, setFile] = useState<File | null>(null);
   const [duration, setDuration] = useState<number | null>(job?.result?.durationSec ?? null);
   const [plan, setPlan] = useState<ProcessingPlan>({ ...DEFAULT_PLAN, ...job?.plan });
-  const [messages, setMessages] = useState<ChatMessage[]>(job?.conversation ?? []);
+  // CHAT OFF
+  // const [messages, setMessages] = useState<ChatMessage[]>(job?.conversation ?? []);
   const [upload, setUpload] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -39,8 +42,8 @@ export function NewSong({ assistantEnabled, job, onCreated, onCancel }: Props) {
     setError(null);
     setUpload(0);
     try {
-      if (job) onCreated(await reprocessJob(job.id, plan, messages));
-      else if (file) onCreated(await uploadSong(file, plan, messages, setUpload));
+      if (job) onCreated(await reprocessJob(job.id, plan /* CHAT OFF: , messages */));
+      else if (file) onCreated(await uploadSong(file, plan, /* CHAT OFF: messages, */ setUpload));
     } catch (err) {
       setError((err as Error).message);
       setUpload(null);
@@ -57,8 +60,8 @@ export function NewSong({ assistantEnabled, job, onCreated, onCancel }: Props) {
           <h1 className="ellipsis">{job ? `Reprocess “${job.title}”` : 'New song'}</h1>
           <p className="muted subtitle">
             {job
-              ? 'Change the instructions and run the song again. Stems and sheets are rebuilt from the original audio.'
-              : 'Choose an audio file, then tell the assistant anything it should know before processing.'}
+              ? 'Run the song again. Stems and sheets are rebuilt from the original audio.'
+              : 'Choose an audio file and start processing.'}
           </p>
         </div>
         {onCancel && (
@@ -71,7 +74,7 @@ export function NewSong({ assistantEnabled, job, onCreated, onCancel }: Props) {
       <div className="new-song-grid">
         {job ? (
           <section className="card file-card" aria-label="Audio file">
-            <h2>1. Audio file</h2>
+            <h2>Audio file</h2>
             <div className="dropzone big has-file static">
               <span className="file-icon" aria-hidden>
                 ♪
@@ -83,6 +86,7 @@ export function NewSong({ assistantEnabled, job, onCreated, onCancel }: Props) {
         ) : (
           <FilePicker file={file} duration={duration} disabled={busy} onFile={setFile} />
         )}
+        {/* CHAT OFF
         <Chat
           enabled={assistantEnabled}
           fileName={job?.fileName ?? file?.name ?? null}
@@ -94,13 +98,14 @@ export function NewSong({ assistantEnabled, job, onCreated, onCancel }: Props) {
             setPlan(nextPlan);
           }}
         />
+        */}
       </div>
 
       <section className="card plan-card" aria-label="Processing plan">
         <div className="plan-head">
           <div>
             <h2>Processing plan</h2>
-            <p className="muted small plan-sub">Filled in by the assistant; you can also change it directly.</p>
+            <p className="muted small plan-sub">Optional. Everything left unset is detected automatically.</p>
           </div>
           {JSON.stringify(plan) !== JSON.stringify(DEFAULT_PLAN) && (
             <button type="button" className="btn btn-ghost" onClick={() => setPlan(DEFAULT_PLAN)} disabled={busy}>
@@ -127,7 +132,7 @@ function FilePicker({ file, duration, disabled, onFile }: { file: File | null; d
 
   return (
     <section className="card file-card" aria-label="Audio file">
-      <h2>1. Audio file</h2>
+      <h2>Audio file</h2>
       <button
         type="button"
         className={`dropzone big ${dragging ? 'dragging' : ''} ${file ? 'has-file' : ''}`}
@@ -180,117 +185,118 @@ function FilePicker({ file, duration, disabled, onFile }: { file: File | null; d
   );
 }
 
-interface ChatProps {
-  enabled: boolean;
-  fileName: string | null;
-  messages: ChatMessage[];
-  plan: ProcessingPlan;
-  disabled: boolean;
-  onUpdate: (messages: ChatMessage[], plan: ProcessingPlan) => void;
-}
-
-function Chat({ enabled, fileName, messages, plan, disabled, onUpdate }: ChatProps) {
-  const [draft, setDraft] = useState('');
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const logRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' });
-  }, [messages, pending]);
-
-  async function send(text: string) {
-    const content = text.trim();
-    if (!content || pending) return;
-    const next: ChatMessage[] = [...messages, { role: 'user', content }];
-    onUpdate(next, plan);
-    setDraft('');
-    setPending(true);
-    setError(null);
-    try {
-      const res = await askAssistant(next, plan, fileName);
-      onUpdate([...next, { role: 'assistant', content: res.reply }], res.plan);
-    } catch (err) {
-      // Drop the unanswered message so the conversation stays valid, and put the text back to retry.
-      onUpdate(messages, plan);
-      setDraft(content);
-      setError((err as Error).message);
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <section className="card chat-card" aria-label="Assistant">
-      <h2>2. Custom instructions</h2>
-      <div className="chat-log" ref={logRef} aria-live="polite">
-        <div className="bubble assistant">
-          Hi! Tell me about the song: which instruments play in it (for example two guitars, bass and drums, no vocals), what the drum kit has,
-          the tempo or key if you know them, which parts you want sheets for, or that you want simpler rhythms. You can
-          also skip this and just start.
-        </div>
-        {messages.map((m, i) => (
-          <div key={i} className={`bubble ${m.role}`}>
-            {m.content}
-          </div>
-        ))}
-        {pending && (
-          <div className="bubble assistant typing" aria-label="Assistant is typing">
-            <span />
-            <span />
-            <span />
-          </div>
-        )}
-      </div>
-
-      {!enabled ? (
-        <p className="chat-disabled">
-          The assistant needs an Anthropic API key: put <code>ANTHROPIC_API_KEY=…</code> in a <code>.env</code> file in the project folder and
-          restart the server. Until then, set the plan below by hand.
-        </p>
-      ) : (
-        <>
-          {messages.length === 0 && (
-            <div className="suggestions">
-              {SUGGESTIONS.map((s) => (
-                <button key={s} type="button" className="suggestion" onClick={() => void send(s)} disabled={pending || disabled}>
-                  {s}
-                </button>
-              ))}
-            </div>
-          )}
-          {error && <p className="form-error">{error}</p>}
-          <form
-            className="chat-input"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void send(draft);
-            }}
-          >
-            <textarea
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  void send(draft);
-                }
-              }}
-              placeholder="e.g. Two guitars (lead and rhythm), bass and drums. The song is 78 BPM."
-              rows={2}
-              maxLength={2000}
-              disabled={disabled}
-              aria-label="Message the assistant"
-            />
-            <button type="submit" className="btn btn-primary" disabled={!draft.trim() || pending || disabled}>
-              Send
-            </button>
-          </form>
-        </>
-      )}
-    </section>
-  );
-}
+// CHAT OFF
+// interface ChatProps {
+//   enabled: boolean;
+//   fileName: string | null;
+//   messages: ChatMessage[];
+//   plan: ProcessingPlan;
+//   disabled: boolean;
+//   onUpdate: (messages: ChatMessage[], plan: ProcessingPlan) => void;
+// }
+//
+// function Chat({ enabled, fileName, messages, plan, disabled, onUpdate }: ChatProps) {
+//   const [draft, setDraft] = useState('');
+//   const [pending, setPending] = useState(false);
+//   const [error, setError] = useState<string | null>(null);
+//   const logRef = useRef<HTMLDivElement>(null);
+//
+//   useEffect(() => {
+//     logRef.current?.scrollTo({ top: logRef.current.scrollHeight, behavior: 'smooth' });
+//   }, [messages, pending]);
+//
+//   async function send(text: string) {
+//     const content = text.trim();
+//     if (!content || pending) return;
+//     const next: ChatMessage[] = [...messages, { role: 'user', content }];
+//     onUpdate(next, plan);
+//     setDraft('');
+//     setPending(true);
+//     setError(null);
+//     try {
+//       const res = await askAssistant(next, plan, fileName);
+//       onUpdate([...next, { role: 'assistant', content: res.reply }], res.plan);
+//     } catch (err) {
+//       // Drop the unanswered message so the conversation stays valid, and put the text back to retry.
+//       onUpdate(messages, plan);
+//       setDraft(content);
+//       setError((err as Error).message);
+//     } finally {
+//       setPending(false);
+//     }
+//   }
+//
+//   return (
+//     <section className="card chat-card" aria-label="Assistant">
+//       <h2>2. Custom instructions</h2>
+//       <div className="chat-log" ref={logRef} aria-live="polite">
+//         <div className="bubble assistant">
+//           Hi! Tell me about the song: which instruments play in it (for example two guitars, bass and drums, no vocals), what the drum kit has,
+//           the tempo or key if you know them, which parts you want sheets for, or that you want simpler rhythms. You can
+//           also skip this and just start.
+//         </div>
+//         {messages.map((m, i) => (
+//           <div key={i} className={`bubble ${m.role}`}>
+//             {m.content}
+//           </div>
+//         ))}
+//         {pending && (
+//           <div className="bubble assistant typing" aria-label="Assistant is typing">
+//             <span />
+//             <span />
+//             <span />
+//           </div>
+//         )}
+//       </div>
+//
+//       {!enabled ? (
+//         <p className="chat-disabled">
+//           The assistant needs an Anthropic API key: put <code>ANTHROPIC_API_KEY=…</code> in a <code>.env</code> file in the project folder and
+//           restart the server. Until then, set the plan below by hand.
+//         </p>
+//       ) : (
+//         <>
+//           {messages.length === 0 && (
+//             <div className="suggestions">
+//               {SUGGESTIONS.map((s) => (
+//                 <button key={s} type="button" className="suggestion" onClick={() => void send(s)} disabled={pending || disabled}>
+//                   {s}
+//                 </button>
+//               ))}
+//             </div>
+//           )}
+//           {error && <p className="form-error">{error}</p>}
+//           <form
+//             className="chat-input"
+//             onSubmit={(e) => {
+//               e.preventDefault();
+//               void send(draft);
+//             }}
+//           >
+//             <textarea
+//               value={draft}
+//               onChange={(e) => setDraft(e.target.value)}
+//               onKeyDown={(e) => {
+//                 if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+//                   e.preventDefault();
+//                   void send(draft);
+//                 }
+//               }}
+//               placeholder="e.g. Two guitars (lead and rhythm), bass and drums. The song is 78 BPM."
+//               rows={2}
+//               maxLength={2000}
+//               disabled={disabled}
+//               aria-label="Message the assistant"
+//             />
+//             <button type="submit" className="btn btn-primary" disabled={!draft.trim() || pending || disabled}>
+//               Send
+//             </button>
+//           </form>
+//         </>
+//       )}
+//     </section>
+//   );
+// }
 
 function PlanEditor({ plan, disabled, onChange }: { plan: ProcessingPlan; disabled: boolean; onChange: (plan: ProcessingPlan) => void }) {
   const set = (patch: Partial<ProcessingPlan>) => onChange({ ...plan, ...patch });

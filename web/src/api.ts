@@ -1,4 +1,4 @@
-import type { ChatMessage, Job, ProcessingPlan, ScoreSettings, StemInfo } from './types';
+import type { /* CHAT OFF: ChatMessage, */ Job, ProcessingPlan, ScoreSettings, StemInfo } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -11,14 +11,15 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const listJobs = () => request<Job[]>('/api/jobs');
 
-export const getHealth = () => request<{ ffmpeg: boolean; model: boolean; assistant: boolean }>('/api/health');
+export const getHealth = () => request<{ ffmpeg: boolean; model: boolean /* CHAT OFF: ; assistant: boolean */ }>('/api/health');
 
-export const askAssistant = (messages: ChatMessage[], plan: ProcessingPlan, fileName: string | null) =>
-  request<{ reply: string; plan: ProcessingPlan }>('/api/assistant', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ messages, plan, fileName }),
-  });
+// CHAT OFF
+// export const askAssistant = (messages: ChatMessage[], plan: ProcessingPlan, fileName: string | null) =>
+//   request<{ reply: string; plan: ProcessingPlan }>('/api/assistant', {
+//     method: 'POST',
+//     headers: { 'Content-Type': 'application/json' },
+//     body: JSON.stringify({ messages, plan, fileName }),
+//   });
 
 export const deleteJob = (id: string) => request<void>(`/api/jobs/${id}`, { method: 'DELETE' });
 
@@ -45,18 +46,19 @@ export const createMix = (id: string, parts: StemInfo['id'][]) =>
     body: JSON.stringify({ parts }),
   });
 
-export const reprocessJob = (id: string, plan: ProcessingPlan, conversation: ChatMessage[]) =>
+export const reprocessJob = (id: string, plan: ProcessingPlan /* CHAT OFF: , conversation: ChatMessage[] */) =>
   request<Job>(`/api/jobs/${id}/reprocess`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ plan, conversation }),
+    body: JSON.stringify({ plan /* CHAT OFF: , conversation */ }),
   });
 
 /** Upload via XHR so we can report upload progress. */
 export function uploadSong(
   file: File,
   plan: ProcessingPlan,
-  conversation: ChatMessage[],
+  // CHAT OFF
+  // conversation: ChatMessage[],
   onProgress: (fraction: number) => void,
 ): Promise<Job> {
   return new Promise((resolve, reject) => {
@@ -72,7 +74,8 @@ export function uploadSong(
     const form = new FormData();
     // Fields must precede the file so the server has them when the upload stream starts.
     form.append('plan', JSON.stringify(plan));
-    form.append('conversation', JSON.stringify(conversation));
+    // CHAT OFF
+    // form.append('conversation', JSON.stringify(conversation));
     form.append('file', file);
     xhr.send(form);
   });

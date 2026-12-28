@@ -9,18 +9,24 @@ A local, Moises-style tool: upload a song, split it into instrument stems, and t
 - **Player:** stem mixer with mute / solo / volume, waveforms, and a cursor that follows playback on the sheet
 - **Mixdowns:** download what you currently hear as one MP3 (mute the vocals for an instrumental, solo bass + drums for
   a rhythm-section track); mixes are cached on the server for 3 hours
+<!-- CHAT OFF
 - **AI instructions:** on the New song screen, chat with an assistant (Claude) to describe the band (e.g. lead + rhythm
   guitar, bass, drums), tempo, key, which instruments get sheets, or simpler rhythms, or set the plan by hand.
   **Edit instructions** re-runs an existing song with a new plan.
+-->
+- **Processing plan (optional):** set instruments, drum kit, tempo, key or rhythm detail by hand before starting; **Reprocess**
+  runs an existing song again
 
-Audio processing runs entirely on your machine; only the chat messages on the New song screen are sent to the Anthropic API. It is TypeScript end to end: Node (Fastify) API + React (Vite) UI.
+Everything runs on your machine. It is TypeScript end to end: Node (Fastify) API + React (Vite) UI.
 
 ## Requirements
 
 - Node.js 22+
 - ffmpeg on `PATH` (`brew install ffmpeg`)
 - ~4 GB free RAM while a song is processing
+<!-- CHAT OFF
 - Optional: an [Anthropic API key](https://console.anthropic.com/) for the AI assistant
+-->
 
 ## Getting started
 
@@ -30,8 +36,10 @@ npm run setup   # downloads the separation model (~258 MB) into models/
 npm run dev     # API on :5174, UI on http://localhost:5173
 ```
 
+<!-- CHAT OFF
 To enable the AI assistant, copy `.env.example` to `.env`, set `ANTHROPIC_API_KEY`, and restart `npm run dev`.
 Without a key the chat is disabled and songs are processed with automatic settings.
+-->
 
 Production-style (single port, serves the built UI):
 
@@ -52,10 +60,12 @@ upload ─► ffmpeg decode (44.1 kHz stereo)
        ─► quantize to a 16th grid ─► MusicXML + MIDI
 ```
 
+<!-- CHAT OFF
 **Instructions → plan.** Each chat message goes to Claude Opus 5 with the current plan; it answers with a
 short reply and an updated plan (structured output): instruments to transcribe, tempo, key, and rhythm detail
 (sixteenth, eighth or triplet grid). It only sets values you actually state and says so when a request isn't supported
 (e.g. 3/4 time, tabs, lyrics). A stated tempo skips tempo detection but still finds the downbeat.
+-->
 
 **Band lineup.** The separation model only knows six stems, so a described lineup is mapped onto them: without a
 singer the "vocals" stem becomes the lead instrument (that is where a guitar melody usually lands), rhythm/generic
@@ -104,10 +114,10 @@ server/src/
   index.ts        HTTP API (upload, jobs, rescore, file serving)
   jobs.ts         job store + sequential processing queue (data/jobs/<id>/)
   pipeline.ts     end-to-end processing, sheet (re)generation
-  plan.ts         processing plan schema (shared by the assistant, upload and pipeline)
+  plan.ts         processing plan schema (shared by upload and pipeline)
   lineup.ts       maps a described band lineup onto the six separation stems
   stereo.ts       splits a stem into centre and sides (lead vs rhythm guitar)
-  assistant.ts    Claude call that turns chat instructions into a plan
+  assistant.ts    chat instructions (switched off, all commented out)
   separate.ts     HT-Demucs ONNX inference with overlap-add
   transcribe.ts   Basic Pitch inference + windowed note decoding
   drums.ts        drum onsets, hit classifier inference, tom pitch split (model: drum-model.json)
@@ -121,7 +131,7 @@ server/scripts/
   note-train.ts       train/evaluate the note models (vocals, guitars, bass) on songs in training_data
   retranscribe.ts     transcribe a song of the app again with the current models (keeps a backup)
 web/src/
-  App.tsx, components/   UI (sidebar, new song + chat, progress, mixer, sheet viewer)
+  App.tsx, components/   UI (sidebar, new song, progress, mixer, sheet viewer)
   useMixer.ts            synced multi-stem playback
 ```
 
@@ -135,7 +145,7 @@ npm run typecheck
 - Transcriptions of full mixes are a starting point, not finished notation: expect octave errors,
   extra notes from bleed between stems, and simplified rhythms. Open the MusicXML in MuseScore to edit it.
 - Assumes 4/4 and a steady tempo; no triplets, tuplets or tempo changes. Automatic tempo can still land on double or
-  half the real value; state the tempo in the chat or use ½× / 2× under **Tempo & key**.
+  half the real value; set the tempo in the plan or use ½× / 2× under **Tempo & key**.
 - Drum transcription covers kick, snare, hi-hat, toms, ride and crash, but only kick and snare are dependable; hi-hat vs
   ride and the tom split are often wrong, crashes are frequently missed, and pedal hi-hat, open hi-hat and ghost-note
   detail aren't written.

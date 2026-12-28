@@ -873,7 +873,8 @@ input[type='range'] {
 
 .new-song-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  /* CHAT OFF: two columns, file and chat: minmax(0, 2fr) minmax(0, 3fr) */
+  grid-template-columns: minmax(0, 1fr);
   gap: 18px;
   align-items: stretch;
 }
@@ -924,6 +925,7 @@ input[type='range'] {
   color: var(--accent);
 }
 
+/* CHAT OFF
 .chat-log {
   display: flex;
   flex-direction: column;
@@ -1059,6 +1061,7 @@ input[type='range'] {
   background: color-mix(in srgb, var(--warn) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
 }
+*/
 
 code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

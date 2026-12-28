@@ -6,7 +6,7 @@ import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { JOBS_DIR } from './config';
 import { processSong, rescore, type JobResult, type Stage } from './pipeline';
-import { DEFAULT_PLAN, type ChatMessage, type ProcessingPlan } from './plan';
+import { DEFAULT_PLAN, /* CHAT OFF: type ChatMessage, */ type ProcessingPlan } from './plan';
 import type { ScoreSettings } from './score';
 
 export class UploadTooLargeError extends Error {}
@@ -23,7 +23,8 @@ export interface Job {
   error?: string;
   /** What the user asked for on the new-song screen. Missing on older jobs. */
   plan?: ProcessingPlan;
-  conversation?: ChatMessage[];
+  // CHAT OFF
+  // conversation?: ChatMessage[];
   result?: JobResult;
 }
 
@@ -85,7 +86,7 @@ export class JobStore {
     return path.join(JOBS_DIR, id);
   }
 
-  async create(fileName: string, stream: Readable, plan: ProcessingPlan = DEFAULT_PLAN, conversation: ChatMessage[] = []): Promise<Job> {
+  async create(fileName: string, stream: Readable, plan: ProcessingPlan = DEFAULT_PLAN /* CHAT OFF: , conversation: ChatMessage[] = [] */): Promise<Job> {
     const id = randomUUID();
     const dir = this.dir(id);
     await mkdir(dir, { recursive: true });
@@ -106,7 +107,8 @@ export class JobStore {
       stage: 'queued',
       progress: 0,
       plan,
-      conversation,
+      // CHAT OFF
+      // conversation,
     };
     this.jobs.set(id, job);
     await this.save(job);
@@ -136,14 +138,14 @@ export class JobStore {
     await this.save(job);
   }
 
-  /** Run an already-uploaded song again with new instructions (keeps the original audio). */
-  async reprocess(job: Job, plan: ProcessingPlan, conversation: ChatMessage[]): Promise<Job> {
+  /** Run an already-uploaded song again with a new plan (keeps the original audio). */
+  async reprocess(job: Job, plan: ProcessingPlan /* CHAT OFF: , conversation: ChatMessage[] */): Promise<Job> {
     const dir = this.dir(job.id);
     const input = (await readdir(dir)).find((f) => f.startsWith('input'));
     if (!input) throw new Error('The original audio file is missing; upload the song again.');
     // Cached mixes belong to the old stems.
     await Promise.all(['stems', 'sheets', 'mixes', 'analysis.json'].map((f) => rm(path.join(dir, f), { recursive: true, force: true })));
-    Object.assign(job, { status: 'queued', stage: 'queued', progress: 0, error: undefined, result: undefined, plan, conversation });
+    Object.assign(job, { status: 'queued', stage: 'queued', progress: 0, error: undefined, result: undefined, plan /* CHAT OFF: , conversation */ });
     await this.save(job);
     this.queue = this.queue.then(() => this.run(job, path.join(dir, input)));
     return job;

@@ -6,7 +6,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 export const ROOT = path.resolve(here, '../..');
 
-// Optional local secrets (e.g. ANTHROPIC_API_KEY); real environment variables take precedence.
+// Optional local settings (e.g. PORT); real environment variables take precedence.
 const envFile = path.join(ROOT, '.env');
 if (existsSync(envFile)) {
   const shellEnv = { ...process.env };

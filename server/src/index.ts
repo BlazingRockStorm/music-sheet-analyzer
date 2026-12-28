@@ -1,5 +1,6 @@
 import './tfshim';
-import Anthropic from '@anthropic-ai/sdk';
+// CHAT OFF
+// import Anthropic from '@anthropic-ai/sdk';
 import cors from '@fastify/cors';
 import multipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
@@ -9,13 +10,17 @@ import path from 'node:path';
 import { checkFfmpeg } from './audio';
 import { DEMUCS_MODEL_PATH, HOST, JOBS_DIR, MAX_UPLOAD_BYTES, PORT, WEB_DIST_DIR } from './config';
 import { z } from 'zod';
-import { AssistantRefusalError, assistantAvailable, planFromChat } from './assistant';
+// CHAT OFF
+// import { AssistantRefusalError, assistantAvailable, planFromChat } from './assistant';
 import { JobStore, UploadTooLargeError } from './jobs';
 import type { ScoreSettings } from './score';
 import { buildMix, MIX_TTL_MS, sweepExpiredMixes } from './mixes';
-import { DEFAULT_PLAN, normalizePlan, PlanSchema, type ChatMessage, type ProcessingPlan } from './plan';
+import { DEFAULT_PLAN, normalizePlan, PlanSchema } from './plan';
+// CHAT OFF
+// import type { ChatMessage, ProcessingPlan } from './plan';
 
-const ChatSchema = z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(4000) })).max(40);
+// CHAT OFF
+// const ChatSchema = z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(4000) })).max(40);
 
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.flac', '.m4a', '.aac', '.ogg', '.opus', '.aiff', '.aif', '.webm', '.mp4']);
 
@@ -30,30 +35,32 @@ await app.register(fastifyStatic, { root: JOBS_DIR, prefix: '/files/', decorateR
 app.get('/api/health', async () => ({
   ffmpeg: await checkFfmpeg(),
   model: existsSync(DEMUCS_MODEL_PATH),
-  assistant: assistantAvailable(),
+  // CHAT OFF
+  // assistant: assistantAvailable(),
 }));
 
-app.post<{ Body: { messages: ChatMessage[]; plan?: ProcessingPlan; fileName?: string | null } }>('/api/assistant', async (req, reply) => {
-  if (!assistantAvailable()) {
-    return reply.code(503).send({ error: 'The AI assistant needs an Anthropic API key. Set ANTHROPIC_API_KEY and restart the server.' });
-  }
-  const messages = ChatSchema.safeParse(req.body?.messages);
-  // Plans saved by older versions lack newer fields; fill them with defaults.
-  const plan = PlanSchema.safeParse({ ...DEFAULT_PLAN, ...(req.body?.plan ?? {}) });
-  if (!messages.success || messages.data.length === 0 || messages.data.at(-1)!.role !== 'user' || !plan.success) {
-    return reply.code(400).send({ error: 'Expected a conversation ending with a user message, and a valid plan.' });
-  }
-  try {
-    return await planFromChat(messages.data, normalizePlan(plan.data), req.body.fileName ?? null);
-  } catch (err) {
-    if (err instanceof AssistantRefusalError) return reply.code(422).send({ error: err.message });
-    if (err instanceof Anthropic.AuthenticationError) return reply.code(503).send({ error: 'The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.' });
-    if (err instanceof Anthropic.RateLimitError) return reply.code(429).send({ error: 'The AI assistant is rate limited. Try again in a moment.' });
-    if (err instanceof Anthropic.APIConnectionError) return reply.code(502).send({ error: 'Could not reach the Anthropic API. Check your internet connection.' });
-    if (err instanceof Anthropic.APIError) return reply.code(502).send({ error: `The AI assistant failed (${err.status ?? 'unknown'}): ${err.message}` });
-    throw err;
-  }
-});
+// CHAT OFF
+// app.post<{ Body: { messages: ChatMessage[]; plan?: ProcessingPlan; fileName?: string | null } }>('/api/assistant', async (req, reply) => {
+//   if (!assistantAvailable()) {
+//     return reply.code(503).send({ error: 'The AI assistant needs an Anthropic API key. Set ANTHROPIC_API_KEY and restart the server.' });
+//   }
+//   const messages = ChatSchema.safeParse(req.body?.messages);
+//   // Plans saved by older versions lack newer fields; fill them with defaults.
+//   const plan = PlanSchema.safeParse({ ...DEFAULT_PLAN, ...(req.body?.plan ?? {}) });
+//   if (!messages.success || messages.data.length === 0 || messages.data.at(-1)!.role !== 'user' || !plan.success) {
+//     return reply.code(400).send({ error: 'Expected a conversation ending with a user message, and a valid plan.' });
+//   }
+//   try {
+//     return await planFromChat(messages.data, normalizePlan(plan.data), req.body.fileName ?? null);
+//   } catch (err) {
+//     if (err instanceof AssistantRefusalError) return reply.code(422).send({ error: err.message });
+//     if (err instanceof Anthropic.AuthenticationError) return reply.code(503).send({ error: 'The Anthropic API key was rejected. Check ANTHROPIC_API_KEY.' });
+//     if (err instanceof Anthropic.RateLimitError) return reply.code(429).send({ error: 'The AI assistant is rate limited. Try again in a moment.' });
+//     if (err instanceof Anthropic.APIConnectionError) return reply.code(502).send({ error: 'Could not reach the Anthropic API. Check your internet connection.' });
+//     if (err instanceof Anthropic.APIError) return reply.code(502).send({ error: `The AI assistant failed (${err.status ?? 'unknown'}): ${err.message}` });
+//     throw err;
+//   }
+// });
 
 app.get('/api/jobs', async () => {
   await jobs.refresh();
@@ -73,24 +80,26 @@ app.post('/api/jobs', async (req, reply) => {
     file.file.resume();
     return reply.code(400).send({ error: `Unsupported file type "${ext || 'unknown'}"` });
   }
-  // The client appends "plan" and "conversation" before the file, so they are parsed by now.
+  // The client appends "plan" before the file, so it is parsed by now.
   const field = (name: string) => {
     const f = file.fields[name];
     return f && !Array.isArray(f) && f.type === 'field' ? String(f.value) : undefined;
   };
   let plan = DEFAULT_PLAN;
-  let conversation: ChatMessage[] = [];
+  // CHAT OFF
+  // let conversation: ChatMessage[] = [];
   try {
     const rawPlan = field('plan');
     if (rawPlan) plan = normalizePlan(PlanSchema.parse(JSON.parse(rawPlan)));
-    const rawConversation = field('conversation');
-    if (rawConversation) conversation = ChatSchema.parse(JSON.parse(rawConversation));
+    // CHAT OFF
+    // const rawConversation = field('conversation');
+    // if (rawConversation) conversation = ChatSchema.parse(JSON.parse(rawConversation));
   } catch {
     file.file.resume();
-    return reply.code(400).send({ error: 'Invalid processing plan or conversation.' });
+    return reply.code(400).send({ error: 'Invalid processing plan.' });
   }
   try {
-    return reply.code(201).send(await jobs.create(file.filename, file.file, plan, conversation));
+    return reply.code(201).send(await jobs.create(file.filename, file.file, plan /* CHAT OFF: , conversation */));
   } catch (err) {
     if (!(err instanceof UploadTooLargeError)) throw err;
     return reply.code(413).send({ error: `File is larger than ${MAX_UPLOAD_BYTES / 1024 / 1024} MB` });
@@ -137,14 +146,15 @@ app.post<{ Params: { id: string }; Body: { parts?: unknown } }>('/api/jobs/:id/m
   return { ...mix, parts: stems.map((s) => s.id), names: stems.map((s) => s.name) };
 });
 
-app.post<{ Params: { id: string }; Body: { plan?: unknown; conversation?: unknown } }>('/api/jobs/:id/reprocess', async (req, reply) => {
+app.post<{ Params: { id: string }; Body: { plan?: unknown /* CHAT OFF: ; conversation?: unknown */ } }>('/api/jobs/:id/reprocess', async (req, reply) => {
   const job = jobs.get(req.params.id);
   if (!job) return reply.code(404).send({ error: 'Job not found' });
   if (job.status === 'queued' || job.status === 'processing') return reply.code(409).send({ error: 'This song is already being processed' });
   const plan = PlanSchema.safeParse({ ...DEFAULT_PLAN, ...((req.body?.plan as object) ?? {}) });
-  const conversation = ChatSchema.safeParse(req.body?.conversation ?? []);
-  if (!plan.success || !conversation.success) return reply.code(400).send({ error: 'Invalid processing plan or conversation.' });
-  return jobs.reprocess(job, normalizePlan(plan.data), conversation.data);
+  // CHAT OFF
+  // const conversation = ChatSchema.safeParse(req.body?.conversation ?? []);
+  if (!plan.success /* CHAT OFF: || !conversation.success */) return reply.code(400).send({ error: 'Invalid processing plan.' });
+  return jobs.reprocess(job, normalizePlan(plan.data) /* CHAT OFF: , conversation.data */);
 });
 
 app.delete<{ Params: { id: string } }>('/api/jobs/:id', async (req, reply) => {
@@ -168,7 +178,8 @@ if (existsSync(WEB_DIST_DIR)) {
 
 if (!(await checkFfmpeg())) console.warn('⚠ ffmpeg was not found on PATH. Install it with: brew install ffmpeg');
 if (!existsSync(DEMUCS_MODEL_PATH)) console.warn('⚠ Separation model missing. Run: npm run setup');
-if (!assistantAvailable()) console.warn('ℹ AI assistant disabled: set ANTHROPIC_API_KEY to enable custom prompts.');
+// CHAT OFF
+// if (!assistantAvailable()) console.warn('ℹ AI assistant disabled: set ANTHROPIC_API_KEY to enable custom prompts.');
 
 // Cached mixes are temporary; clear the stale ones at startup and periodically.
 void sweepExpiredMixes();

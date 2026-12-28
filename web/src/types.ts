@@ -57,10 +57,11 @@ export interface ProcessingPlan {
 
 export const DEFAULT_PLAN: ProcessingPlan = { lineup: [], instruments: [], drumToms: [], drumCymbals: [], bpm: null, keyFifths: null, keyMode: null, rhythm: 'sixteenth' };
 
-export interface ChatMessage {
-  role: 'user' | 'assistant';
-  content: string;
-}
+// CHAT OFF
+// export interface ChatMessage {
+//   role: 'user' | 'assistant';
+//   content: string;
+// }
 
 export interface StemInfo {
   /** "crowd" is the audience before and after the music. */
@@ -121,6 +122,7 @@ export interface Job {
   progress: number;
   error?: string;
   plan?: ProcessingPlan;
-  conversation?: ChatMessage[];
+  // CHAT OFF
+  // conversation?: ChatMessage[];
   result?: JobResult;
 }

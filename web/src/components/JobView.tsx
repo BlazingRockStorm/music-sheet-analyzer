@@ -55,7 +55,7 @@ export function JobView({ job, onChange, onEdit, onDeleted }: Props) {
         {(job.status === 'done' || job.status === 'error') && (
           <div className="header-actions">
             <button type="button" className="btn" onClick={onEdit} title="Change instruments, tempo or key and run the song again">
-              Edit instructions
+              Reprocess
             </button>
             <button type="button" className="btn btn-ghost danger" onClick={remove} disabled={deleting}>
               Delete
@@ -64,7 +64,7 @@ export function JobView({ job, onChange, onEdit, onDeleted }: Props) {
         )}
       </header>
 
-      {(job.conversation?.some((m) => m.role === 'user') || (job.plan?.lineup?.length ?? 0) > 0) && <RequestCard job={job} />}
+      {/* CHAT OFF: job.conversation?.some((m) => m.role === 'user') || */ (job.plan?.lineup?.length ?? 0) > 0 && <RequestCard job={job} />}
       {(job.status === 'queued' || job.status === 'processing') && <Progress job={job} />}
       {job.status === 'error' && (
         <div className="card error-card">
@@ -77,26 +77,36 @@ export function JobView({ job, onChange, onEdit, onDeleted }: Props) {
   );
 }
 
+// CHAT OFF
+// function RequestCard({ job }: { job: Job }) {
+//   const conversation = job.conversation ?? [];
+//   const requests = conversation.filter((m) => m.role === 'user');
+//   const lineup = (job.plan?.lineup ?? []).map((id) => INSTRUMENTS.find((i) => i.id === id)?.name ?? id);
+//   const summary = requests.length ? `“${requests.map((m) => m.content).join(' · ')}”` : `Instruments: ${lineup.join(', ')}`;
+//   return (
+//     <details className="card request-card">
+//       <summary>
+//         <span className="request-label">Your instructions</span>
+//         <span className="muted ellipsis">{summary}</span>
+//       </summary>
+//       {lineup.length > 0 && requests.length > 0 && <p className="muted small request-lineup">Instruments: {lineup.join(', ')}</p>}
+//       <div className="chat-log static">
+//         {conversation.map((m, i) => (
+//           <div key={i} className={`bubble ${m.role}`}>
+//             {m.content}
+//           </div>
+//         ))}
+//       </div>
+//     </details>
+//   );
+// }
+
 function RequestCard({ job }: { job: Job }) {
-  const conversation = job.conversation ?? [];
-  const requests = conversation.filter((m) => m.role === 'user');
   const lineup = (job.plan?.lineup ?? []).map((id) => INSTRUMENTS.find((i) => i.id === id)?.name ?? id);
-  const summary = requests.length ? `“${requests.map((m) => m.content).join(' · ')}”` : `Instruments: ${lineup.join(', ')}`;
   return (
-    <details className="card request-card">
-      <summary>
-        <span className="request-label">Your instructions</span>
-        <span className="muted ellipsis">{summary}</span>
-      </summary>
-      {lineup.length > 0 && requests.length > 0 && <p className="muted small request-lineup">Instruments: {lineup.join(', ')}</p>}
-      <div className="chat-log static">
-        {conversation.map((m, i) => (
-          <div key={i} className={`bubble ${m.role}`}>
-            {m.content}
-          </div>
-        ))}
-      </div>
-    </details>
+    <section className="card request-card">
+      <span className="request-label">Instruments:</span> <span className="muted">{lineup.join(', ')}</span>
+    </section>
   );
 }
 
