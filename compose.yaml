@@ -1,0 +1,45 @@
+# docker compose up -d --build                  the app, on http://127.0.0.1:5174
+# docker compose run --rm tools <command>       training and scripts, see README.md
+name: music-sheet-analyzer
+
+x-server: &server
+  build: .
+  image: music-sheet-analyzer
+  init: true
+
+services:
+  app:
+    <<: *server
+    # Only this computer can open it.
+    ports: ['127.0.0.1:${PORT:-5174}:5174']
+    volumes:
+      # Changed code and newly trained models only need "docker compose restart app".
+      - ./server/src:/app/server/src:ro
+      - ./models:/app/models:ro
+      - ./data:/app/data
+    mem_limit: ${APP_MEMORY:-4g}
+    memswap_limit: ${APP_MEMORY:-4g}
+    cpus: ${APP_CPUS:-6}
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:5174/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+
+  # Not started by "up": runs one command and is gone.
+  tools:
+    <<: *server
+    profiles: [tools]
+    command: ['npm', 'test']
+    environment:
+      DRUMMER_DIR: /app/data/drummer-loops
+    volumes:
+      - ./server/src:/app/server/src
+      - ./server/scripts:/app/server/scripts
+      - ./models:/app/models
+      - ./data:/app/data
+      - ./training_data:/app/training_data
+    mem_limit: ${TOOLS_MEMORY:-6g}
+    memswap_limit: ${TOOLS_MEMORY:-6g}
+    cpus: ${TOOLS_CPUS:-6}

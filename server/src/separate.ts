@@ -20,7 +20,11 @@ function getSession(): Promise<ort.InferenceSession> {
   // CoreML cannot compile this graph, so stay on the CPU provider.
   session ??= ort.InferenceSession.create(DEMUCS_MODEL_PATH, {
     executionProviders: ['cpu'],
-    graphOptimizationLevel: 'all',
+    // Optimizing the graph unfolds it to 4.8 GB in memory, and the arena keeps 2 GB more for reuse. Without them it peaks
+    // at 1.5 GB, at the same speed and with the same result.
+    graphOptimizationLevel: 'disabled',
+    enableCpuMemArena: false,
+    enableMemPattern: false,
   });
   return session;
 }

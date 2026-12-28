@@ -23,7 +23,7 @@ Everything runs on your machine. It is TypeScript end to end: Node (Fastify) API
 
 - Node.js 22+
 - ffmpeg on `PATH` (`brew install ffmpeg`)
-- ~4 GB free RAM while a song is processing
+- ~2 GB free RAM while a song is processing
 <!-- CHAT OFF
 - Optional: an [Anthropic API key](https://console.anthropic.com/) for the AI assistant
 -->
@@ -47,6 +47,38 @@ Production-style (single port, serves the built UI):
 npm run build
 npm start       # http://127.0.0.1:5174
 ```
+
+## Docker
+
+Needs Docker only, no Node.js or ffmpeg. Songs, scores and models stay in this folder and are mounted, never built into the
+image.
+
+```sh
+docker compose run --rm tools npm run download-model   # first time only: models/ (~258 MB)
+docker compose up -d --build                           # http://127.0.0.1:5174
+docker compose logs -f app
+docker compose down                                    # stops it; data/ stays
+```
+
+Stop `npm run dev` or `npm start` first: both use port 5174 and the same `data/`. After training or a change in
+`server/src`, run `docker compose restart app`; after a change in `web/` or the dependencies, `docker compose up -d --build`.
+
+Training and scripts run in a container of their own, which is gone when the command ends:
+
+```sh
+docker compose run --rm tools                                          # unit tests
+docker compose run --rm tools npx tsx scripts/note-train.ts build bass  # one at a time
+docker compose run --rm tools npx tsx scripts/drum-train.ts build
+```
+
+Drum training also needs the Drummer loops, which Docker cannot read from `/Library`. Copy them once:
+`cp -R "/Library/Audio/Apple Loops/Apple/13 Drummer" data/drummer-loops`
+
+Training the guitars needs about 5 GB with six songs and grows by some 0.4 GB per song; Docker Desktop must be allowed more
+than that (Settings > Resources). Do not process a song in the app meanwhile.
+
+Memory and CPU are capped: a container that needs more is stopped, the computer is not slowed down. Change the caps with
+`APP_MEMORY`, `APP_CPUS`, `TOOLS_MEMORY` and `TOOLS_CPUS` in `.env` (defaults in `compose.yaml`).
 
 ## How it works
 

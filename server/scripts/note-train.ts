@@ -24,6 +24,8 @@ const BAR_FOLDS = 4;
 const TRANSPOSITIONS = [0, -3, 3];
 /** Of the frames without a note start, the part that is learned from. */
 const REST_SHARE = 0.67;
+const EPOCHS = 8;
+const BATCH = 512;
 /** Target around the frame a note starts in: neighbours are nearly right. */
 const ONSET_SHAPE: [number, number][] = [[-2, 0.3], [-1, 0.8], [0, 1], [1, 0.8], [2, 0.3]];
 
@@ -101,12 +103,16 @@ async function loadTakes(): Promise<Take[]> {
   return takes;
 }
 
+/** One table for all rounds of training: it takes gigabytes, and the last one is not freed before the next is made. */
+let table = new Float32Array(0);
+
 async function train(takes: Take[], use: (group: number) => boolean): Promise<Untuned> {
   // Nearly all frames are silent for nearly all pitches: keep every start, some of the rest, few of the obvious.
   let seed = 1;
   const random = () => (seed = (seed * 48271) % 2147483647) / 2147483647;
-  const picked: [Take, number][] = [];
-  for (const take of takes) {
+  // There are millions of them, so plain numbers: which take, and where in it.
+  const picked = { take: [] as number[], at: [] as number[] };
+  for (const [t, take] of takes.entries()) {
     const { inputs, onsets, holds } = take;
     for (let f = 0; f < inputs.frames; f++) {
       if (!use(take.group(frameTime(f)))) continue;
@@ -115,21 +121,27 @@ async function train(takes: Take[], use: (group: number) => boolean): Promise<Un
         const key = p + range.minPitch - 21;
         const hinted = inputs.activations[f * 176 + key] > 0.15 || inputs.activations[f * 176 + 88 + key] > 0.1;
         const keep = onsets[i] > 0 ? 1 : (holds[i] ? 0.5 : hinted ? 0.7 : 0.06) * REST_SHARE;
-        if (random() < keep) picked.push([take, i]);
+        if (random() < keep) {
+          picked.take.push(t);
+          picked.at.push(i);
+        }
       }
     }
   }
-  const x = new Float32Array(picked.length * FEATURES);
-  const y = new Float32Array(picked.length * 2);
-  picked.forEach(([take, i], j) => {
+  const count = picked.at.length;
+  if (table.length < count * FEATURES) table = new Float32Array(Math.ceil(count * 1.5) * FEATURES); // Room for a later round with more songs; unused room costs nothing.
+  const x = table.subarray(0, count * FEATURES);
+  const y = new Float32Array(count * 2);
+  picked.at.forEach((i, j) => {
+    const take = takes[picked.take[j]];
     noteFeatures(take.inputs, Math.floor(i / pitches), (i % pitches) + range.minPitch, x, j * FEATURES);
     y[2 * j] = take.onsets[i];
     y[2 * j + 1] = take.holds[i];
   });
   const mean = new Array<number>(FEATURES).fill(0);
   const std = new Array<number>(FEATURES).fill(0);
-  for (let i = 0; i < x.length; i++) mean[i % FEATURES] += x[i] / picked.length;
-  for (let i = 0; i < x.length; i++) std[i % FEATURES] += (x[i] - mean[i % FEATURES]) ** 2 / picked.length;
+  for (let i = 0; i < x.length; i++) mean[i % FEATURES] += x[i] / count;
+  for (let i = 0; i < x.length; i++) std[i % FEATURES] += (x[i] - mean[i % FEATURES]) ** 2 / count;
   for (let k = 0; k < FEATURES; k++) std[k] = Math.sqrt(std[k]) || 1;
   for (let i = 0; i < x.length; i++) x[i] = (x[i] - mean[i % FEATURES]) / std[i % FEATURES];
 
@@ -142,9 +154,27 @@ async function train(takes: Take[], use: (group: number) => boolean): Promise<Un
     ],
   });
   model.compile({ optimizer: tf.train.adam(1e-3), loss: 'binaryCrossentropy' });
-  const xs = tf.tensor2d(x, [picked.length, FEATURES]);
-  const ys = tf.tensor2d(y, [picked.length, 2]);
-  await model.fit(xs, ys, { epochs: 8, batchSize: 512, shuffle: true, verbose: 0 });
+  // Batch by batch: model.fit wants everything as a tensor, a second copy of gigabytes.
+  const [batchX, batchY] = [new Float32Array(BATCH * FEATURES), new Float32Array(BATCH * 2)];
+  const order = Uint32Array.from({ length: count }, (_, i) => i);
+  for (let epoch = 0; epoch < EPOCHS; epoch++) {
+    for (let i = count - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      [order[i], order[j]] = [order[j], order[i]];
+    }
+    for (let from = 0; from < count; from += BATCH) {
+      const batch = order.subarray(from, from + BATCH);
+      const [bx, by] = [batchX.subarray(0, batch.length * FEATURES), batchY.subarray(0, batch.length * 2)];
+      batch.forEach((row, j) => {
+        bx.set(x.subarray(row * FEATURES, (row + 1) * FEATURES), j * FEATURES);
+        by.set(y.subarray(row * 2, (row + 1) * 2), j * 2);
+      });
+      const [xs, ys] = [tf.tensor2d(bx, [batch.length, FEATURES]), tf.tensor2d(by, [batch.length, 2])];
+      await model.trainOnBatch(xs, ys);
+      xs.dispose();
+      ys.dispose();
+    }
+  }
   const round = (v: number) => Math.round(v * 1e4) / 1e4;
   const layers = model.layers
     .filter((l) => l.getClassName() === 'Dense')
@@ -152,8 +182,6 @@ async function train(takes: Take[], use: (group: number) => boolean): Promise<Un
       const [kernel, bias] = l.getWeights();
       return { kernel: (kernel.arraySync() as number[][]).map((r) => r.map(round)), bias: Array.from(bias.dataSync(), round) };
     });
-  xs.dispose();
-  ys.dispose();
   model.dispose();
   return { mean: mean.map(round), std: std.map(round), layers };
 }

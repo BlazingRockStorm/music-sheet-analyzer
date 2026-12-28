@@ -10,7 +10,8 @@ import { bandFlux, detrend } from '../src/dsp';
 
 const { Midi } = tonejsMidi;
 const AAC_DELAY = 0.045;
-export const DRUMMER_DIR = '/Library/Audio/Apple Loops/Apple/13 Drummer';
+/** DRUMMER_DIR: a copy elsewhere, for Docker, which cannot read /Library. */
+export const DRUMMER_DIR = process.env.DRUMMER_DIR ?? '/Library/Audio/Apple Loops/Apple/13 Drummer';
 
 export interface LoopHit {
   key: number;
