@@ -20,8 +20,14 @@ const { Midi } = tonejsMidi;
 const BAR = 16;
 const UNITS_PER_BEAT = 4;
 const EPS = 1e-6;
-const DRUM_KEYS: Record<string, number> = { K: 36, S: 38, HC: 42, HO: 46, F: 43, T: 47, H: 50, C: 49, R: 51 };
+const DRUM_KEYS: Record<string, number> = { K: 36, S: 38, HC: 42, HO: 46, F: 43, T: 47, H: 50, C: 49, R: 51, SP: 55 };
 const DRUM_GRIDS: Record<string, number[]> = { q: [0, 4, 8, 12], e: [0, 2, 4, 6, 8, 10, 12, 14] };
+/** "t12": an eighth-note triplet that fills the beat starting at 12; "tt12": two triplets of sixteenths. */
+const tripletFrom = (text: string) => {
+  const [, two, at] = /^t(t?)(\d+)$/.exec(text) ?? [];
+  const count = two ? 6 : 3;
+  return at && Number(at) % UNITS_PER_BEAT === 0 ? Array.from({ length: count }, (_, i) => Number(at) + (i * UNITS_PER_BEAT) / count) : [NaN];
+};
 const GUITAR: Record<string, number> = { 6: 40, 5: 45, 4: 50, 3: 55, 2: 59, 1: 64 };
 const BASS: Record<string, number> = { E: 28, A: 33, D: 38, G: 43 };
 /** Semitones above the open string for a natural harmonic touched at this fret. */
@@ -124,12 +130,13 @@ function parseVoice(where: string, part: string, defs: Map<string, string>, text
 
 function parseDrums(where: string, text: string): Map<string, Set<number>> {
   const hits = new Map<string, Set<number>>();
+  if (text === 'r') return hits;
   for (const token of text.split(/\s+/).filter(Boolean)) {
     const m = /^([+-]?)([A-Z]+):(.+)$/.exec(token) ?? fail(where, `bad token "${token}"`);
     if (!DRUM_KEYS[m[2]]) fail(where, `unknown drum "${m[2]}"`);
     const set = hits.get(m[2]) ?? new Set<number>();
     hits.set(m[2], set);
-    for (const position of DRUM_GRIDS[m[3]] ?? m[3].split(',').map(Number)) {
+    for (const position of DRUM_GRIDS[m[3]] ?? m[3].split(',').flatMap((p) => (p.startsWith('t') ? tripletFrom(p) : [Number(p)]))) {
       if (!(position >= 0 && position < BAR)) fail(where, `bad position in "${token}"`);
       if (m[1] === '-') {
         if (!set.delete(position)) fail(where, `"${token}" removes a hit that is not there`);
@@ -159,6 +166,8 @@ function parseDrumMarks(lines: string[]): DrumMarks {
     plainHats: bars('plain_hats'),
     held: bars('held'),
     long: bars('long'),
+    oneVoice: bars('one_voice'),
+    crescendo: positions('crescendo'),
     doubleBars: bars('double_bar'),
     fermatas: bars('fermata'),
     alternatives: bars('2x'),
@@ -267,6 +276,8 @@ function compile(dir: string) {
   parts.delete('chords');
 
   const labels: Record<string, Label[]> = {};
+  /** Which bars each part is written in: a part may be left out of a bar, which is not the same as resting there. */
+  const written = Object.fromEntries([...parts].map(([name, part]) => [name, [...part.bars.keys()].sort((a, b) => a - b)]));
   const dead: Record<string, { start: number; bar: number }[]> = {};
   const warnings = new Set<string>();
   for (const [name, part] of parts) {
@@ -331,7 +342,7 @@ function compile(dir: string) {
 
   writeFileSync(
     join(dir, 'labels.json'),
-    JSON.stringify({ title: info.title, artist: info.artist, tempo, ...(key ? { key } : {}), beatsPerBar: 4, bars: played.map((p) => p.bar), uncertain, parts: labels, dead, drumBars }) + '\n',
+    JSON.stringify({ title: info.title, artist: info.artist, tempo, ...(key ? { key } : {}), beatsPerBar: 4, bars: played.map((p) => p.bar), uncertain, written, parts: labels, dead, drumBars }) + '\n',
   );
 
   const midi = new Midi();

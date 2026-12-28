@@ -1,16 +1,17 @@
 /**
  * Drum staff written the way a printed Japanese bandscore does it, for songs copied from one: bass clef, hands stem
- * up and feet stem down with their own rests, hi-hat x with + / o above, crash as an open diamond with an accent.
+ * up and feet stem down with their own rests, hi-hat x with + / o above, crash as an open diamond with an accent,
+ * ride and splash as x on the top line and on the ledger line above it.
  *
  * Rhythm values, rests and beams follow from the hits; what does not is listed as marks in score.txt.
  */
 
-import { eighth, NOTE_VALUES, noteValue, tripletXml, type Grid } from './rhythm';
+import { beatTripletXml, eighth, NOTE_VALUES, noteValue, tripletXml, type Grid } from './rhythm';
 
-export type DrumPiece = 'K' | 'S' | 'HC' | 'HO' | 'F' | 'T' | 'H' | 'C' | 'R';
+export type DrumPiece = 'K' | 'S' | 'HC' | 'HO' | 'F' | 'T' | 'H' | 'C' | 'R' | 'SP';
 
 export interface DrumNote {
-  /** Steps of the rhythm grid into the bar: sixteenths in a copied score. */
+  /** Steps of the rhythm grid into the bar: sixteenths in a copied score, where thirds of a beat fall between them. */
   at: number;
   piece: DrumPiece;
   /** Hi-hat sign above the note. */
@@ -48,6 +49,10 @@ export interface DrumBar {
   alternative?: boolean;
   /** "H.O" above the staff: open hi-hats from here on are printed without their "o". */
   openHats?: boolean;
+  /** Hands and feet written together: stems and triplet brackets down, rests in the middle of the staff. */
+  oneVoice?: boolean;
+  /** Hairpin from this position to the end of the bar. */
+  crescendo?: number;
   doubleBar?: boolean;
   fermata?: boolean;
 }
@@ -57,6 +62,8 @@ export interface DrumMarks {
   plainHats: Set<number>;
   held: Set<number>;
   long: Set<number>;
+  oneVoice: Set<number>;
+  crescendo: Map<number, number[]>;
   doubleBars: Set<number>;
   fermatas: Set<number>;
   alternatives: Set<number>;
@@ -86,7 +93,7 @@ export function notateDrums(played: { number: number; pass: number; hits: { piec
       at,
       piece,
       ...(piece === 'HO' && marks.circledOpen.has(number) ? { circled: true } : piece === 'HO' && !marks.plainOpen.has(number) ? { sign: 'o' as const } : piece === 'HC' && (!marks.plainHats.has(number) || marks.plus.get(number)?.includes(at)) ? { sign: '+' as const } : {}),
-      ...(piece === 'C' && !marks.noAccent.get(number)?.includes(at) ? { accent: true } : {}),
+      ...((piece === 'C' || piece === 'SP') && !marks.noAccent.get(number)?.includes(at) ? { accent: true } : {}),
       ...(piece === 'S' && marks.flams.get(number)?.includes(at) ? { flam: true } : {}),
       ...(piece === 'S' && marks.ghosts.get(number)?.includes(at) ? { ghost: true } : {}),
       ...(piece === 'HC' && marks.graceOpen.get(number)?.includes(at) ? { graceOpen: true } : {}),
@@ -105,6 +112,8 @@ export function notateDrums(played: { number: number; pass: number; hits: { piec
       number,
       notes,
       ...(marks.long.has(number) ? { long: true } : {}),
+      ...(marks.oneVoice.has(number) ? { oneVoice: true } : {}),
+      ...(marks.crescendo.has(number) ? { crescendo: marks.crescendo.get(number)![0] } : {}),
       ...(pass > 1 && marks.alternatives.has(number) ? { alternative: true } : {}),
       ...(marks.plainOpen.has(number) && !marks.plainOpen.has(played[index - 1]?.number) ? { openHats: true } : {}),
       ...(marks.doubleBars.has(number) ? { doubleBar: true } : {}),
@@ -124,7 +133,7 @@ export function notateDrums(played: { number: number; pass: number; hits: { piec
 }
 
 /** Staff positions counted in steps above the bottom line; the kick sits in the lowest space. */
-const POSITION: Record<DrumPiece, number> = { K: 1, F: 3, T: 4, S: 5, H: 6, R: 8, HC: 9, HO: 9, C: 9 };
+const POSITION: Record<DrumPiece, number> = { K: 1, F: 3, T: 4, S: 5, H: 6, R: 8, HC: 9, HO: 9, C: 9, SP: 10 };
 const STEPS = 'CDEFGAB';
 const BOTTOM_LINE = 2 * 7 + STEPS.indexOf('G'); // G2 in bass clef
 
@@ -139,7 +148,15 @@ interface Item {
   /** Empty for a rest. */
   notes: DrumNote[];
   beams?: string[];
+  /** Place in a beat split into one triplet of eighths (3) or two of sixteenths (6). */
+  split?: { index: number; of: 3 | 6 };
 }
+
+/** Whether a position is a third of a beat, between the steps of the grid. */
+const isThird = (at: number) => !Number.isInteger(at);
+
+/** Whether a bar needs note lengths that sixteenths cannot add up to. */
+export const hasTriplets = (bar: DrumBar): boolean => bar.notes.some((n) => isThird(n.at));
 
 /** Notes last until the next one, at most to the end of the beat they start in; rests fill what is left. */
 export function drumRhythm(notes: DrumNote[], long = false, grid: Grid = 4, beats = 4): Item[] {
@@ -160,9 +177,24 @@ export function drumRhythm(notes: DrumNote[], long = false, grid: Grid = 4, beat
     if (grid === 4 || (at % 3 === 0 && inBeat % 3 === 0)) return inBeat;
     return Math.min(inBeat, 3 - (at % 3));
   };
+  const beatOf = (at: number) => Math.floor(at / grid);
+  const tripletBeats = new Set(starts.filter(isThird).map(beatOf));
   starts.forEach((at, i) => {
+    if (at < cursor) return; // already written with the triplet it belongs to
+    if (tripletBeats.has(beatOf(at))) {
+      const from = beatOf(at) * grid;
+      restUntil(from);
+      const sixths = notes.filter((n) => beatOf(n.at) === beatOf(at)).map((note) => ({ note, sixth: Math.round(((note.at - from) * 6) / grid) }));
+      const of = sixths.some((n) => n.sixth % 2 === 1) ? 6 : 3;
+      for (let index = 0; index < of; index++) {
+        items.push({ at: from + (index * grid) / of, length: grid / of, notes: sixths.filter((n) => n.sixth * of === index * 6).map((n) => n.note), split: { index, of } });
+      }
+      cursor = from + grid;
+      return;
+    }
     restUntil(at);
-    const gap = (starts[i + 1] ?? bar) - at;
+    const next = starts[i + 1] ?? bar;
+    const gap = (tripletBeats.has(beatOf(next)) ? beatOf(next) * grid : next) - at;
     const printed = notes.find((n) => n.at === at && n.length)?.length;
     const length = printed ?? (long ? gap : fill(at, gap));
     items.push({ at, length, notes: notes.filter((n) => n.at === at) });
@@ -176,7 +208,7 @@ export function drumRhythm(notes: DrumNote[], long = false, grid: Grid = 4, beat
 /** Eighths are beamed by half bar, by beat where the half bar has anything shorter. Beams run over rests. */
 function addBeams(items: Item[], grid: Grid): void {
   const isShort = (i: Item) => i.notes.length > 0 && i.length < grid;
-  const beamCount = (length: number) => (length >= grid ? 0 : length === 1 ? 2 : 1);
+  const beamCount = (length: number) => (length >= grid ? 0 : length <= 1 ? 2 : 1);
   for (const half of [0, 2 * grid]) {
     const inHalf = items.filter((i) => i.at >= half && i.at < half + 2 * grid);
     const byBeat = inHalf.some((i) => isShort(i) && i.length % eighth(grid) !== 0);
@@ -184,7 +216,7 @@ function addBeams(items: Item[], grid: Grid): void {
     let beat = -1;
     for (const item of inHalf) {
       const itemBeat = Math.floor(item.at / grid);
-      if (item.length >= grid || (byBeat && itemBeat !== beat)) groups.push([]);
+      if (item.length >= grid || (byBeat && itemBeat !== beat) || (item.split?.of === 6 && item.split.index === 3)) groups.push([]);
       beat = itemBeat;
       if (isShort(item)) groups.at(-1)!.push(item);
     }
@@ -200,26 +232,30 @@ function addBeams(items: Item[], grid: Grid): void {
   }
 }
 
-/** Contents of one measure element (as many divisions per quarter as the grid has steps), after its attributes. */
-export function drumBarXml(bar: DrumBar, grid: Grid = 4): string {
+/** Contents of one measure element, after its attributes; `perStep` divisions last one step of the grid. */
+export function drumBarXml(bar: DrumBar, grid: Grid = 4, perStep = 1): string {
   const beats = bar.beats ?? 4;
-  const full = beats * grid;
+  const full = beats * grid * perStep;
   const voice = (n: number) => `<voice>${n}</voice>`;
   const wholeRest = (n: number, position?: number, extra = '') =>
     `<note>${position === undefined ? '<rest measure="yes"/>' : `<rest measure="yes">${display(position)}</rest>`}<duration>${full}</duration>${voice(n)}<type>whole</type>${extra}</note>`;
 
   if (bar.notes.length === 0) return wholeRest(1, undefined, bar.fermata ? '<notations><fermata/></notations>' : '');
 
+  const { oneVoice } = bar;
   const layer = (n: 1 | 2, notes: DrumNote[]) => {
-    const [stem, restPosition] = n === 1 ? ['up', 9] : ['down', 1];
+    const [stem, restPosition] = n === 1 ? [oneVoice ? 'down' : 'up', 9] : ['down', 1];
     if (notes.length === 0) return wholeRest(n, n === 1 ? 9 : -2);
     let xml = '';
     for (const item of drumRhythm(notes, bar.long && n === 1, grid, beats)) {
-      const { type, dots } = noteValue(item.length, grid);
-      const { modification, notation } = tripletXml(noteValue(item.length, grid), item.at);
-      const value = `<duration>${item.length}</duration>${voice(n)}<type>${type}</type>${'<dot/>'.repeat(dots)}${modification}`;
+      const { type, dots, modification, notation } =
+        item.split === undefined
+          ? { ...noteValue(item.length, grid), ...tripletXml(noteValue(item.length, grid), item.at) }
+          : { type: item.split.of === 6 ? '16th' : 'eighth', dots: 0, ...beatTripletXml(item.split, oneVoice ? 'below' : 'above') };
+      if (n === 1 && bar.crescendo === item.at) xml += `<direction placement="below"><direction-type><wedge type="crescendo" number="1"/></direction-type>${voice(n)}</direction>`;
+      const value = `<duration>${Math.round(item.length * perStep)}</duration>${voice(n)}<type>${type}</type>${'<dot/>'.repeat(dots)}${modification}`;
       if (item.notes.length === 0) {
-        xml += `<note><rest>${display(n === 2 && item.length === 2 * grid ? 0 : (restPosition as number))}</rest>${value}${notation ? `<notations>${notation}</notations>` : ''}</note>`;
+        xml += `<note><rest>${oneVoice ? '' : display(n === 2 && item.length === 2 * grid ? 0 : (restPosition as number))}</rest>${value}${notation ? `<notations>${notation}</notations>` : ''}</note>`;
         continue;
       }
       if (item.notes.some((d) => d.tacet)) xml += `<direction placement="below"><direction-type><words font-size="8">1×tacet</words></direction-type>${voice(n)}</direction>`;
@@ -251,7 +287,7 @@ export function drumBarXml(bar: DrumBar, grid: Grid = 4): string {
             ? '<notehead filled="no">diamond</notehead>'
             : d.circled
               ? '<notehead>circle-x</notehead>'
-              : HATS.includes(d.piece) || d.piece === 'R'
+              : HATS.includes(d.piece) || d.piece === 'R' || d.piece === 'SP'
               ? '<notehead>x</notehead>'
               : d.tacet || d.ghost
                 ? '<notehead parentheses="yes">normal</notehead>'
@@ -262,11 +298,13 @@ export function drumBarXml(bar: DrumBar, grid: Grid = 4): string {
           `${item.length === 4 * grid ? '' : `<stem>${stem}</stem>`}${head}${beams}${tied || above ? `<notations>${tied}${above}</notations>` : ''}</note>`;
       });
     }
+    if (n === 1 && bar.crescendo !== undefined) xml += `<direction placement="below"><direction-type><wedge type="stop" number="1"/></direction-type>${voice(n)}</direction>`;
     return xml;
   };
   const feet = bar.notes.filter((d) => d.piece === 'K');
   const hands = bar.notes.filter((d) => d.piece !== 'K');
   const second = bar.alternative ? '<direction placement="above"><direction-type><words font-size="9">2×</words></direction-type></direction>' : '';
   const open = bar.openHats ? '<direction placement="above"><direction-type><words font-size="9">H.O</words></direction-type></direction>' : '';
+  if (oneVoice) return second + open + layer(1, bar.notes);
   return second + open + layer(1, hands) + `<backup><duration>${full}</duration></backup>` + layer(2, feet);
 }

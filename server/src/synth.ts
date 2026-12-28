@@ -13,7 +13,7 @@ export function synthesize(notes: AlignNote[], timeOf: (beat: number) => number 
       const kick = n.pitch <= 36;
       const snare = n.pitch === 38;
       const tom = [43, 47, 50].includes(n.pitch);
-      const decay = kick ? 0.09 : snare ? 0.07 : tom ? 0.12 : n.pitch === 49 ? 0.5 : n.pitch === 46 ? 0.15 : 0.03;
+      const decay = kick ? 0.09 : snare ? 0.07 : tom ? 0.12 : n.pitch === 49 ? 0.5 : n.pitch === 55 ? 0.25 : n.pitch === 46 ? 0.15 : 0.03;
       const hz = kick ? 60 : snare ? 190 : tom ? 60 + (n.pitch - 40) * 8 : 0;
       let previous = 0;
       for (let i = 0; i < decay * 5 * sr && start + i < out.length; i++) {

@@ -34,3 +34,12 @@ export function tripletXml(v: NoteValue, at: number): { modification: string; no
     notation: edge ? `<tuplet type="${edge}" bracket="yes"/>` : '',
   };
 }
+
+/** The same for a beat split into one triplet of eighths (`of` 3) or two of sixteenths (6). */
+export function beatTripletXml({ index, of }: { index: number; of: 3 | 6 }, placement: 'above' | 'below'): { modification: string; notation: string } {
+  const edge = index % 3 === 0 ? 'start' : index % 3 === 2 ? 'stop' : undefined;
+  return {
+    modification: `<time-modification><actual-notes>3</actual-notes><normal-notes>2</normal-notes><normal-type>${of === 6 ? '16th' : 'eighth'}</normal-type></time-modification>`,
+    notation: edge ? `<tuplet type="${edge}" bracket="yes" placement="${placement}"/>` : '',
+  };
+}

@@ -62,24 +62,23 @@ export interface Analysis {
   parts: { id: PartId; notes: Note[] }[];
   /** Songs copied from a printed score: the drum staff as printed, one bar after another from `start` (seconds) at `bpm`. */
   printed?: { bpm: number; start: number; drums: DrumBar[] };
-  /** Bars the user supplied for this song. They replace what is heard from `start` to `end` seconds, also when it is transcribed again. */
-  given?: GivenBars & { end: number; parts: { id: PartId; notes: Note[] }[] };
+  /** Bars the user supplied for this song. Their parts replace what is heard from `start` to `end` seconds, also when it is transcribed again. */
+  given?: (GivenBars & { end: number; parts: { id: PartId; notes: Note[] }[] })[];
 }
 
 export function useGivenBars(analysis: Analysis): Analysis {
-  const { given } = analysis;
-  if (!given) return analysis;
   const EARLY = 0.1; // a note of the first bar may be heard a little before it
-  const inside = (n: Note) => n.start >= given.start - EARLY && n.start < given.end - EARLY;
-  return {
-    ...analysis,
-    parts: analysis.parts.map((part) => {
-      const own = given.parts.find((p) => p.id === part.id);
-      if (!own) return part;
-      const around = part.notes.filter((n) => !inside(n)).map((n) => (n.start < given.start ? { ...n, duration: Math.min(n.duration, given.start - n.start) } : n));
-      return { ...part, notes: [...around, ...own.notes].sort((a, b) => a.start - b.start) };
-    }),
-  };
+  const parts = analysis.parts.map((part) =>
+    (analysis.given ?? []).reduce((heard, { start, end, parts }) => {
+      const own = parts.find((p) => p.id === part.id);
+      if (!own) return heard;
+      const around = heard.notes
+        .filter((n) => n.start < start - EARLY || n.start >= end - EARLY)
+        .map((n) => (n.start < start ? { ...n, duration: Math.min(n.duration, start - n.start) } : n));
+      return { ...heard, notes: [...around, ...own.notes].sort((a, b) => a.start - b.start) };
+    }, part),
+  );
+  return { ...analysis, parts };
 }
 
 type Report = (stage: Stage, progress: number) => void;

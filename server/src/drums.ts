@@ -44,6 +44,11 @@ const ATTACK_FRAMES = 4; // ~46 ms
 const DECAY_START = 8; // ~93 ms
 const DECAY_END = 22; // ~255 ms
 const DECAY_WEIGHT = 0.6;
+/**
+ * Onsets quieter than this next to the song's loud hits (-50 dB) are other instruments leaking into the stem: where the
+ * drums rest, that is all there is to hear. In the songs copied from a bandscore 99.5% of the real hits are above -41 dB.
+ */
+const QUIETEST_HIT = 0.003;
 
 interface Spectrogram {
   /** frames × BANDS log-spaced band magnitudes */
@@ -161,7 +166,7 @@ export function onsetExamples(audio: Float32Array): OnsetExample[] {
   // Per-band level relative to the song, so a quiet hi-hat on top of a loud kick still shows up.
   const bandRef = new Float32Array(2 * BANDS);
   for (let k = 0; k < bandRef.length; k++) bandRef[k] = percentile(raw.map((r) => r[k]), 90) || 1e-6;
-  return onsets.map((t, i) => {
+  const examples = onsets.map((t, i) => {
     const n = loud[i] || 1;
     const d = raw[i].length;
     const x = new Float32Array(2 * d + 1);
@@ -172,6 +177,7 @@ export function onsetExamples(audio: Float32Array): OnsetExample[] {
     x[2 * d] = Math.log(loud[i] / ref + 1e-4);
     return { time: t0 + t / FPS, x, level: loud[i] / ref, lowPitch: lowPitchAt(spec.low, t) };
   });
+  return examples.filter((e) => e.level >= QUIETEST_HIT);
 }
 
 export interface DrumModel {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeDrumHits, labelToms, MODEL_CLASSES, type OnsetExample } from './drums';
+import { decodeDrumHits, DRUM_SR, labelToms, MODEL_CLASSES, onsetExamples, type OnsetExample } from './drums';
 
 test('toms are split by pitch; a known kit fixes how many drums there are', () => {
   // Two rack-tom pitches close together (~1.1×) and a floor tom far below.
@@ -25,4 +25,18 @@ test('known cymbals turn hi-hat/ride detections into the cymbal the drummer has'
   assert.deepEqual(pieces(), ['kick@0', 'ride@0', 'hihat@0.5', 'crash@1']);
   assert.deepEqual(pieces({ toms: [], cymbals: ['hihat', 'crash'] }), ['kick@0', 'hihat@0', 'hihat@0.5', 'crash@1']);
   assert.deepEqual(pieces({ toms: [], cymbals: ['ride'] }), ['kick@0', 'ride@0', 'ride@0.5']);
+});
+
+test('sound far below the real hits is leakage, not drums', () => {
+  // Bursts of noise: two loud hits, a soft one (-34 dB) and leakage in a rest (-66 dB).
+  const audio = new Float32Array(5 * DRUM_SR);
+  let seed = 1;
+  const burst = (time: number, gain: number) => {
+    for (let i = 0; i < 0.2 * DRUM_SR; i++) audio[Math.round(time * DRUM_SR) + i] += gain * Math.exp(-i / 800) * (((seed = (seed * 16807) % 2147483647) / 2147483647) * 2 - 1);
+  };
+  burst(1, 0.5);
+  burst(2, 0.00025);
+  burst(3, 0.01);
+  burst(4, 0.5);
+  assert.deepEqual(onsetExamples(audio).map((o) => Math.round(o.time)), [1, 3, 4]);
 });

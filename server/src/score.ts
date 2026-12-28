@@ -1,4 +1,4 @@
-import { drumBarXml, type DrumBar, type DrumPiece } from './drum-notation';
+import { drumBarXml, hasTriplets, type DrumBar, type DrumPiece } from './drum-notation';
 import { eighth, NOTE_VALUES, tripletXml, type Grid, type NoteValue } from './rhythm';
 import type { Clef, Note, PartDef, StaffDef } from './parts';
 
@@ -28,7 +28,7 @@ export interface PrintedBars {
   drums: DrumBar[];
 }
 
-/** A few bars the user supplied for a transcribed song: their drum staff, from the bar that starts at `start` seconds. */
+/** Consecutive bars the user supplied for a transcribed song: their drum staff (none if only other parts were supplied), from the bar that starts at `start` seconds. */
 export interface GivenBars {
   start: number;
   drums: DrumBar[];
@@ -163,7 +163,7 @@ function pitchXml(midi: number, keyFifths: number): string {
 }
 
 /** Drums by General MIDI key. */
-const DRUM_PIECE: Record<number, DrumPiece> = { 36: 'K', 38: 'S', 42: 'HC', 46: 'HO', 43: 'F', 47: 'T', 50: 'H', 49: 'C', 51: 'R' };
+const DRUM_PIECE: Record<number, DrumPiece> = { 36: 'K', 38: 'S', 42: 'HC', 46: 'HO', 43: 'F', 47: 'T', 50: 'H', 49: 'C', 51: 'R', 55: 'SP' };
 
 /** Transcribed drums as bars of the same staff that scores copied from a book use. Open hi-hats are not told apart. */
 export function drumBars(part: ScorePart, tl: Timeline): DrumBar[] {
@@ -173,7 +173,7 @@ export function drumBars(part: ScorePart, tl: Timeline): DrumBar[] {
   const [feet, hands] = [true, false].map((kick) => staffEvents({ def: part.def, notes: part.notes.filter((n) => (DRUM_PIECE[n.pitch] === 'K') === kick) }, part.def.staves[0], tl));
   for (const { start, pitches } of [...hands, ...feet]) {
     const m = layout.findLastIndex((b) => b.start <= start);
-    for (const piece of pitches.flatMap((p) => DRUM_PIECE[p] ?? [])) bars[m].notes.push({ at: start - layout[m].start, piece, ...(piece === 'C' ? { accent: true } : {}) });
+    for (const piece of pitches.flatMap((p) => DRUM_PIECE[p] ?? [])) bars[m].notes.push({ at: start - layout[m].start, piece, ...(piece === 'C' || piece === 'SP' ? { accent: true } : {}) });
   }
   return bars;
 }
@@ -252,21 +252,26 @@ function staffMeasureXml(events: Event[], { start: measureStart, beats }: Bar, c
   return xml;
 }
 
-export function buildMusicXml(title: string, parts: ScorePart[], settings: ScoreSettings, tl = makeTimeline(settings, parts), printed?: PrintedBars, given?: GivenBars): string {
+export function buildMusicXml(title: string, parts: ScorePart[], settings: ScoreSettings, tl = makeTimeline(settings, parts), printed?: PrintedBars, given: GivenBars[] = []): string {
   const { grid } = tl;
   const layersByPart = parts.map((p) => layersOf(p.def));
   const eventsByPart = parts.map((p, pi) => layersByPart[pi].map((l) => staffEvents(p, l.staff, tl)));
   const lastTick = Math.max(1, ...eventsByPart.flat(2).map((e) => e.end));
   const bars = printed ? printed.drums.map((_, m): Bar => ({ start: m * 4 * grid, beats: 4 })) : barsUntil(tl, lastTick - 1);
   const measureCount = bars.length;
-  const givenFrom = given && grid === 4 ? bars.findIndex((b) => b.start === toGrid(given.start, tl)) : -1;
   const drumsOf = (p: ScorePart) => {
     if (printed) return printed.drums;
     const own = drumBars(p, tl);
-    if (givenFrom >= 0) given!.drums.forEach((bar, i) => (own[givenFrom + i] = bar));
+    for (const { start, drums } of grid === 4 ? given : []) {
+      const from = bars.findIndex((b) => b.start === toGrid(start, tl));
+      if (from >= 0) drums.forEach((bar, i) => (own[from + i] = bar));
+    }
     return own;
   };
   const drumsByPart = parts.map((p) => (p.def.kind === 'drums' ? drumsOf(p) : undefined));
+
+  // Thirds of a beat need finer divisions than sixteenths.
+  const perStep = drumsByPart.map((own) => (own?.some(hasTriplets) ? 3 : 1));
 
   const partList = parts
     .map((p, i) => {
@@ -293,13 +298,13 @@ export function buildMusicXml(title: string, parts: ScorePart[], settings: Score
           const transpose = p.def.writtenOctaveShift
             ? `<transpose><diatonic>0</diatonic><chromatic>0</chromatic><octave-change>${-p.def.writtenOctaveShift}</octave-change></transpose>`
             : '';
-          xml += `<attributes><divisions>${grid}</divisions>${key}<time${isDrums ? ' symbol="common"' : ''}><beats>${beats}</beats><beat-type>4</beat-type></time>${stavesXml}${clefs}${transpose}</attributes>`;
+          xml += `<attributes><divisions>${grid * perStep[pi]}</divisions>${key}<time${isDrums ? ' symbol="common"' : ''}><beats>${beats}</beats><beat-type>4</beat-type></time>${stavesXml}${clefs}${transpose}</attributes>`;
           if (pi === 0) {
             xml += `<direction placement="above"><direction-type><metronome><beat-unit>quarter</beat-unit><per-minute>${settings.bpm}</per-minute></metronome></direction-type><sound tempo="${settings.bpm}"/></direction>`;
             if (tl.swing) xml += '<direction placement="above"><direction-type><words font-size="9">Swing 16ths</words></direction-type></direction>';
           }
         }
-        if (isDrums) xml += drumBarXml(drumsByPart[pi]![m] ?? { number: m + 1, notes: [], ...(beats === 2 ? { beats } : {}) }, grid);
+        if (isDrums) xml += drumBarXml(drumsByPart[pi]![m] ?? { number: m + 1, notes: [], ...(beats === 2 ? { beats } : {}) }, grid, perStep[pi]);
         else layersByPart[pi].forEach((layer, li) => {
           if (li > 0) xml += `<backup><duration>${beats * grid}</duration></backup>`;
           xml += staffMeasureXml(eventsByPart[pi][li], bars[m], { part: p, keyFifths: settings.keyFifths, layer, grid });

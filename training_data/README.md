@@ -68,9 +68,9 @@ Script báo lỗi nếu có ô nhịp không đủ độ dài, trải các đo�
 | `r`, `x`, `/`, `~` | Lặng, nốt chết, đánh lại hợp âm trước, nối tiếp nốt trước |
 | `&` | Hai bè trong cùng một ô |
 | `def C5 = 5-3,4-5` | Đặt tên cho thế bấm |
-| `K:0,4 S:4,12` (drums) | Vị trí gõ trong ô; `q` = mỗi phách, `e` = mỗi móc đơn |
+| `K:0,4 S:4,12` (drums) | Vị trí gõ trong ô; `q` = mỗi phách, `e` = mỗi móc đơn, `t12` = chùm ba móc đơn trong phách bắt đầu ở 12, `tt12` = hai chùm ba móc kép |
 
-Ký hiệu trống: `K` kick, `S` snare, `HC` hi-hat đóng, `HO` hi-hat mở, `H` `T` `F` tom cao, giữa, trầm, `C` crash, `R` ride. Ở ô chép lại, `+S:7` thêm và `-HO:14` bớt.
+Ký hiệu trống: `K` kick, `S` snare, `HC` hi-hat đóng, `HO` hi-hat mở, `H` `T` `F` tom cao, giữa, trầm, `C` crash, `SP` splash, `R` ride. Ô trống nghỉ ghi `r`. Ở ô chép lại, `+S:7` thêm và `-HO:14` bớt.
 
 Mục `[drum_marks]` ghi những ký hiệu in trên khuông trống mà vị trí gõ không nói lên được. Độ dài nốt, dấu lặng, vạch nối đuôi, `+`/`o` và dấu nối o→+ được suy ra tự động. Ô in dấu lặp `٪` thì chép đủ nốt (`13 = 12`).
 
@@ -79,6 +79,8 @@ Mục `[drum_marks]` ghi những ký hiệu in trên khuông trống mà vị tr
 | `plain_hats: 7-9` | Hi-hat đóng in `x` trơn, không có `+` |
 | `held: 4` | Crash đầu ô nối từ ô trước, không gõ lại |
 | `long: 3` | Cymbal ngân dài, in hình thoi trong vòng tròn |
+| `one_voice: 12 13` | Tay và chân viết chung một bè, đuôi quay xuống |
+| `crescendo: 13@12` | Dấu to dần từ vị trí đó đến hết ô |
 | `no_accent: 36 37@0,4` | Crash không có dấu nhấn |
 | `flam: 38@12` | Snare có nốt láy |
 | `tacet: 11@S7` | Nốt trong ngoặc, "1×tacet" |
@@ -128,11 +130,11 @@ Lệnh tạo một bài tên `<tên bài> (bandscore)` trong app, có sheet từ
 
 ## Chỉ có tab của vài ô
 
-Với bài đã có trong app, chỉ cần tab của vài ô: chép vào `score.txt` (`play: 20-21` = số ô in trên tab), chạy `score-compile.ts`, rồi trong `server/`:
+Với bài đã có trong app, chỉ cần tab của vài ô: chép vào `score.txt` (`play: 7-8 12 20-21` = số ô in trên tab, không cần liền nhau), chạy `score-compile.ts`, rồi trong `server/`:
 
 ```
-npx tsx scripts/given-bars.ts ../training_data/<bài> <job id> 0:54 --swing --short-bar 1:35
+npx tsx scripts/given-bars.ts ../training_data/<bài> <job id> 20=0:54 --swing --short-bar 1:35
 npx tsx scripts/retranscribe.ts <job id>
 ```
 
-`0:54` là lúc ô đầu tiên bắt đầu; vạch nhịp cả bài dời theo. `--swing`: móc kép viết thẳng nhưng chơi swing. `--short-bar`: một thời điểm nằm trong ô chỉ dài 2 phách.
+`20=0:54` là lúc ô 20 bắt đầu; các ô khác và vạch nhịp cả bài tính theo đó. Phần nào không ghi ở một ô thì giữ nguyên như app nghe được, còn nghỉ thì ghi `r`. `--swing`: móc kép viết thẳng nhưng chơi swing. `--short-bar`: một thời điểm nằm trong ô chỉ dài 2 phách.
