@@ -1,4 +1,4 @@
-import type { ChatMessage, Job, ProcessingPlan, ScoreSettings, StemId } from './types';
+import type { ChatMessage, Job, ProcessingPlan, ScoreSettings, StemInfo } from './types';
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
@@ -33,12 +33,12 @@ export interface MixResult {
   file: string;
   expiresAt: string;
   cached: boolean;
-  parts: StemId[];
+  parts: StemInfo['id'][];
   names: string[];
 }
 
 /** Ask the server to mix the given tracks into one file (cached there for three hours). */
-export const createMix = (id: string, parts: StemId[]) =>
+export const createMix = (id: string, parts: StemInfo['id'][]) =>
   request<MixResult>(`/api/jobs/${id}/mix`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

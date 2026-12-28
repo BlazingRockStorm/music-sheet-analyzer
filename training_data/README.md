@@ -7,7 +7,7 @@ Mỗi bài hát là một thư mục, đặt tên theo `nghe-si--ten-bai` để 
 ```
 training_data/
   nghe-si--ten-bai/
-    info.json         tên bài, nghệ sĩ
+    info.json         tên bài, nghệ sĩ, hai nhãn
     input.mp3         file nhạc của bài
     bandscore/        ảnh music tab/bandscore, mỗi trang một ảnh, đánh số theo thứ tự
       01.jpg
@@ -28,6 +28,8 @@ Rồi điền `info.json`, bỏ ảnh vào `bandscore/` và chép file nhạc v�
 |---|---|
 | `title` | Tên bài hát |
 | `artist` | Tên nghệ sĩ |
+| `recording` | Nhãn 1: `record` (bản thu studio) hoặc `live` (bản live) |
+| `verified` | Nhãn 2: `true` khi bài có đủ nhạc và ảnh bandscore, và đã được người kiểm tra. Chỉ bài `true` mới được dùng để train |
 
 ## Ảnh music tab/bandscore
 
@@ -57,6 +59,8 @@ Script báo lỗi nếu có ô nhịp không đủ độ dài, trải các đo�
 |---|---|
 | `[song]` `key:` | Giọng theo hoá biểu in đầu bài, ví dụ `B major` (bỏ trống thì app tự đoán) |
 | `[song]` `play:` | Thứ tự chơi các ô, ví dụ `1-62 11-17 63-71` |
+| `[song]` `short_bars:` | Những ô 2/4 trong bài 4/4, dài 8 thay vì 16, ví dụ `35 124` |
+| `[sections]` | `11: B verse`: đoạn bắt đầu ở ô 11, tên in trong sách, loại đoạn (`intro`, `verse`, `pre-chorus`, `chorus`, `interlude`, `bridge`, `outro`) |
 | `[uncertain]` | `phần ô: lý do`, những ô chưa chắc; nốt trong đó mang cờ `uncertain` |
 | `11: ...` | Nội dung ô 11 |
 | `11@2: ...` | Bản dùng từ lần chơi thứ hai trở đi ("2x" trong sách) |
@@ -70,7 +74,7 @@ Script báo lỗi nếu có ô nhịp không đủ độ dài, trải các đo�
 | `def C5 = 5-3,4-5` | Đặt tên cho thế bấm |
 | `K:0,4 S:4,12` (drums) | Vị trí gõ trong ô; `q` = mỗi phách, `e` = mỗi móc đơn, `t12` = chùm ba móc đơn trong phách bắt đầu ở 12, `tt12` = hai chùm ba móc kép |
 
-Ký hiệu trống: `K` kick, `S` snare, `HC` hi-hat đóng, `HO` hi-hat mở, `H` `T` `F` tom cao, giữa, trầm, `C` crash, `SP` splash, `R` ride. Ô trống nghỉ ghi `r`. Ở ô chép lại, `+S:7` thêm và `-HO:14` bớt.
+Ký hiệu trống: `K` kick, `S` snare, `HC` hi-hat đóng, `HO` hi-hat mở, `H` `T` `F` tom cao, giữa, trầm, `HF` hi-hat chân, `C` crash, `CC` crash 2, `SP` splash, `CH` china, `R` ride. Ô trống nghỉ ghi `r`. Ở ô chép lại, `+S:7` thêm và `-HO:14` bớt.
 
 Mục `[drum_marks]` ghi những ký hiệu in trên khuông trống mà vị trí gõ không nói lên được. Độ dài nốt, dấu lặng, vạch nối đuôi, `+`/`o` và dấu nối o→+ được suy ra tự động. Ô in dấu lặp `٪` thì chép đủ nốt (`13 = 12`).
 
@@ -78,7 +82,7 @@ Mục `[drum_marks]` ghi những ký hiệu in trên khuông trống mà vị tr
 |---|---|
 | `plain_hats: 7-9` | Hi-hat đóng in `x` trơn, không có `+` |
 | `held: 4` | Crash đầu ô nối từ ô trước, không gõ lại |
-| `long: 3` | Cymbal ngân dài, in hình thoi trong vòng tròn |
+| `long: 3` | Cymbal ngân dài |
 | `one_voice: 12 13` | Tay và chân viết chung một bè, đuôi quay xuống |
 | `crescendo: 13@12` | Dấu to dần từ vị trí đó đến hết ô |
 | `no_accent: 36 37@0,4` | Crash không có dấu nhấn |
@@ -88,7 +92,7 @@ Mục `[drum_marks]` ghi những ký hiệu in trên khuông trống mà vị tr
 | `circled_open: 20 21` | Hi-hat mở in bằng dấu x khoanh tròn, không có `o` |
 | `plain_open: 25-35` | Hi-hat mở in `x` trơn dưới chữ "H.O", không có `o` |
 | `plus: 25@12` | Hi-hat đóng có `+` trong ô toàn `x` trơn |
-| `cup: 26-31` | Ride gõ vào chỏm (Cup), in hình thoi rỗng |
+| `cup: 26-31` | Ride gõ vào chuông (Cup), vẽ hình thoi đặc |
 | `grace_open: 33@8` | Nốt láy hi-hat mở ngay trước hi-hat đóng (`o +`) |
 | `silent: 76@C12` | Có in nhưng không gõ (Reverse Cym.) |
 | `length: 75@8/6` | Nốt in dài quá một phách: vị trí/độ dài |
@@ -114,7 +118,7 @@ cd server
 npx tsx scripts/score-align.ts ../training_data/nghe-si--ten-bai
 ```
 
-- `aligned.json`: thời điểm từng phách và từng nốt tính bằng giây, chỉ gồm những chỗ khớp đủ tin cậy. Nếu cả bài thu theo click, `steady` ghi tempo thật và giây bắt đầu ô 1.
+- `aligned.json`: thời điểm từng phách và từng nốt tính bằng giây, chỉ gồm những chỗ khớp đủ tin cậy. Nếu cả bài thu theo click, `steady` ghi tempo thật và giây bắt đầu ô 1. Bản live không giữ tempo thì script đi theo từng phách của ban nhạc, và ghi `tracked`.
 - `check.mp3`: tai trái là bản thu, tai phải là bản chép đặt đúng thời điểm đã khớp. Hai tai lệch nhau là khớp sai.
 
 Lệnh cũng in ra tempo thật, độ lệch tông, đoạn nào của bản thu không có trong sách và ô nào của sách không có trong bản thu.
@@ -126,7 +130,29 @@ cd server
 npx tsx scripts/score-to-job.ts ../training_data/nghe-si--ten-bai
 ```
 
-Lệnh tạo một bài tên `<tên bài> (bandscore)` trong app, có sheet từng phần. Nếu đã khớp với bản thu (bước trên) và bản thu giữ một tempo, app phát chính bản thu, tách thành từng nhạc cụ; nếu chưa thì phát tiếng tổng hợp. Khởi động lại server để bài hiện ra. Chạy lại lệnh sẽ thay bài cũ.
+Lệnh tạo một bài tên `<tên bài> (bandscore)` trong app, có sheet từng phần. Nếu đã khớp với cả bản thu (bước trên), app phát chính bản thu, tách thành từng nhạc cụ; nếu chưa thì phát tiếng tổng hợp. Khởi động lại server để bài hiện ra. Chạy lại lệnh sẽ thay bài cũ.
+
+## Chấm điểm bản app tự nghe
+
+Với bài đã có bandscore và đã khớp với bản thu:
+
+```sh
+cd server
+npx tsx scripts/score-check.ts ../training_data/nghe-si--ten-bai <job id>
+```
+
+Ghi `score.log` vào thư mục bài: điểm từng nhạc cụ, từng đoạn, kiểu lỗi, và từng ô thiếu, sai, thừa nốt nào.
+
+## Train lại
+
+```sh
+cd server
+npx tsx scripts/note-train.ts build bass          # rồi vocals, rhythm_guitar, lead_guitar
+npx tsx scripts/drum-train.ts build
+npx tsx scripts/retranscribe.ts <job id>          # nghe lại một bài đã có trong app
+```
+
+`not trained on <bài>` là điểm thật trên bài mà model chưa từng học. Đặt `WITHOUT=<thư mục bài>` ở đầu lệnh để bỏ một bài ra, xem bài đó giúp được bao nhiêu.
 
 ## Chỉ có tab của vài ô
 

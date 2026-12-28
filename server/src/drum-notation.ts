@@ -1,14 +1,21 @@
 /**
- * Drum staff written the way a printed Japanese bandscore does it, for songs copied from one: bass clef, hands stem
- * up and feet stem down with their own rests, hi-hat x with + / o above, crash as an open diamond with an accent,
- * ride and splash as x on the top line and on the ledger line above it.
+ * Drum staff, the same for every song wherever its notes come from (a bandscore, a tab, a recording): percussion clef,
+ * hands stem up and feet stem down with their own rests. Where each piece sits and what its notehead looks like follows
+ * the user's drum key, see POSITION and noteheadXml.
  *
  * Rhythm values, rests and beams follow from the hits; what does not is listed as marks in score.txt.
  */
 
 import { beatTripletXml, eighth, NOTE_VALUES, noteValue, tripletXml, type Grid } from './rhythm';
 
-export type DrumPiece = 'K' | 'S' | 'HC' | 'HO' | 'F' | 'T' | 'H' | 'C' | 'R' | 'SP';
+/**
+ * K kick, S snare, HC / HO hi-hat closed / open, HF hi-hat with the foot, F T H toms from low to high, C and CC crashes,
+ * R ride, SP splash, CH china.
+ */
+export type DrumPiece = 'K' | 'S' | 'HC' | 'HO' | 'HF' | 'F' | 'T' | 'H' | 'C' | 'CC' | 'R' | 'SP' | 'CH';
+
+/** Played with the feet, written stem down. */
+export const isFoot = (piece: DrumPiece): boolean => piece === 'K' || piece === 'HF';
 
 export interface DrumNote {
   /** Steps of the rhythm grid into the bar: sixteenths in a copied score, where thirds of a beat fall between them. */
@@ -21,7 +28,7 @@ export interface DrumNote {
   flam?: boolean;
   /** Closed hi-hat preceded by a small open one, tied to it ("o +"). */
   graceOpen?: boolean;
-  /** Ride played on its cup, printed as an open diamond like a crash. */
+  /** Ride played on its bell. */
   cup?: boolean;
   /** Printed length in sixteenths, where the book lets a note last past its beat. */
   length?: number;
@@ -43,7 +50,7 @@ export interface DrumBar {
   notes: DrumNote[];
   /** Missing = 4. */
   beats?: 2;
-  /** Notes ring for as long as nothing else is played (half and whole notes, printed as circled diamonds). */
+  /** Notes ring for as long as nothing else is played (half and whole notes). */
   long?: boolean;
   /** Printed in large parentheses marked "2x". */
   alternative?: boolean;
@@ -87,8 +94,8 @@ export interface DrumMarks {
 const HATS: DrumPiece[] = ['HC', 'HO'];
 
 /** Combines the hits of every played bar with the printed marks. */
-export function notateDrums(played: { number: number; pass: number; hits: { piece: DrumPiece; at: number }[] }[], marks: DrumMarks): DrumBar[] {
-  const bars = played.map(({ number, pass, hits }, index): DrumBar => {
+export function notateDrums(played: { number: number; pass: number; hits: { piece: DrumPiece; at: number }[]; beats?: 2 }[], marks: DrumMarks): DrumBar[] {
+  const bars = played.map(({ number, pass, hits, beats }, index): DrumBar => {
     const notes: DrumNote[] = hits.map(({ piece, at }) => ({
       at,
       piece,
@@ -106,11 +113,12 @@ export function notateDrums(played: { number: number; pass: number; hits: { piec
       else notes.push({ at, piece, tacet: true });
     }
     if (marks.held.has(number)) notes.push({ at: 0, piece: 'C', held: true });
-    for (const { at, length } of marks.lengths.get(number) ?? []) for (const n of notes) if (n.at === at && n.piece !== 'K') n.length = length;
+    for (const { at, length } of marks.lengths.get(number) ?? []) for (const n of notes) if (n.at === at && !isFoot(n.piece)) n.length = length;
     notes.sort((a, b) => a.at - b.at);
     return {
       number,
       notes,
+      ...(beats ? { beats } : {}),
       ...(marks.long.has(number) ? { long: true } : {}),
       ...(marks.oneVoice.has(number) ? { oneVoice: true } : {}),
       ...(marks.crescendo.has(number) ? { crescendo: marks.crescendo.get(number)![0] } : {}),
@@ -132,10 +140,20 @@ export function notateDrums(played: { number: number; pass: number; hits: { piec
   return bars;
 }
 
-/** Staff positions counted in steps above the bottom line; the kick sits in the lowest space. */
-const POSITION: Record<DrumPiece, number> = { K: 1, F: 3, T: 4, S: 5, H: 6, R: 8, HC: 9, HO: 9, C: 9, SP: 10 };
+/** Staff positions counted in steps above the bottom line: even = on a line, 8 = top line, 10 and 12 = ledger lines above. */
+const POSITION: Record<DrumPiece, number> = { HF: -1, K: 1, F: 3, S: 5, T: 6, H: 7, R: 8, HC: 9, HO: 9, C: 10, CC: 11, SP: 12, CH: 12 };
+
+/** MusicXML has no heavy x of its own: the SMuFL name says so, and the app draws it (web/src/printedMarks.ts). */
+function noteheadXml(d: DrumNote): string {
+  if (d.piece === 'CH') return '<notehead smufl="noteheadXOrnateEllipse">circle-x</notehead>';
+  if (d.piece === 'C' || d.piece === 'CC' || d.piece === 'SP') return '<notehead smufl="noteheadXOrnate">x</notehead>';
+  if (d.cup) return '<notehead filled="yes">diamond</notehead>';
+  if (d.circled) return '<notehead>circle-x</notehead>';
+  if (HATS.includes(d.piece) || d.piece === 'HF' || d.piece === 'R') return '<notehead>x</notehead>';
+  return d.tacet || d.ghost ? '<notehead parentheses="yes">normal</notehead>' : '';
+}
 const STEPS = 'CDEFGAB';
-const BOTTOM_LINE = 2 * 7 + STEPS.indexOf('G'); // G2 in bass clef
+const BOTTOM_LINE = 4 * 7 + STEPS.indexOf('E'); // E4 in the percussion clef
 
 function display(position: number): string {
   const n = BOTTOM_LINE + position;
@@ -266,7 +284,7 @@ export function drumBarXml(bar: DrumBar, grid: Grid = 4, perStep = 1): string {
       if (item.notes.some((d) => d.graceOpen)) {
         xml += `<note><grace slash="yes"/><unpitched>${display(POSITION.HO)}</unpitched>${voice(n)}<type>eighth</type><stem>up</stem><notehead>x</notehead><notations><slur type="start" number="2" placement="above"/><technical><open-string placement="above"/></technical></notations></note>`;
       }
-      const place = (d: DrumNote) => (d.cup ? POSITION.C : POSITION[d.piece]);
+      const place = (d: DrumNote) => POSITION[d.piece];
       const sorted = [...item.notes].sort((a, b) => place(a) - place(b));
       const sign = item.notes.find((d) => d.sign)?.sign;
       sorted.forEach((d, i) => {
@@ -282,16 +300,7 @@ export function drumBarXml(bar: DrumBar, grid: Grid = 4, perStep = 1): string {
         const tied =
           (d.tieTo ? '<tied type="stop"/>' : '') +
           (d.tieFrom ? '<tied type="start"/>' : '');
-        const head =
-          d.piece === 'C' || d.cup
-            ? '<notehead filled="no">diamond</notehead>'
-            : d.circled
-              ? '<notehead>circle-x</notehead>'
-              : HATS.includes(d.piece) || d.piece === 'R' || d.piece === 'SP'
-              ? '<notehead>x</notehead>'
-              : d.tacet || d.ghost
-                ? '<notehead parentheses="yes">normal</notehead>'
-                : '';
+        const head = noteheadXml(d);
         const beams = i === 0 ? (item.beams ?? []).map((b, k) => `<beam number="${k + 1}">${b}</beam>`).join('') : '';
         xml +=
           `<note>${i > 0 ? '<chord/>' : ''}<unpitched>${display(place(d))}</unpitched>${value}` +
@@ -301,8 +310,8 @@ export function drumBarXml(bar: DrumBar, grid: Grid = 4, perStep = 1): string {
     if (n === 1 && bar.crescendo !== undefined) xml += `<direction placement="below"><direction-type><wedge type="stop" number="1"/></direction-type>${voice(n)}</direction>`;
     return xml;
   };
-  const feet = bar.notes.filter((d) => d.piece === 'K');
-  const hands = bar.notes.filter((d) => d.piece !== 'K');
+  const feet = bar.notes.filter((d) => isFoot(d.piece));
+  const hands = bar.notes.filter((d) => !isFoot(d.piece));
   const second = bar.alternative ? '<direction placement="above"><direction-type><words font-size="9">2×</words></direction-type></direction>' : '';
   const open = bar.openHats ? '<direction placement="above"><direction-type><words font-size="9">H.O</words></direction-type></direction>' : '';
   if (oneVoice) return second + open + layer(1, bar.notes);

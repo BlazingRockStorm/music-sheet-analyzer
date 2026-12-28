@@ -1,7 +1,7 @@
 /**
  * Puts a compiled score (labels.json) into the app as a finished song with the copied sheets. It plays the song's
- * recording, separated into instruments, once score-align.ts has matched one to a steady tempo; until then a
- * synthesized track per instrument. Running it again replaces that song.
+ * recording, separated into instruments, once score-align.ts has matched one from end to end, to a steady tempo or to
+ * the beats of a live band; until then a synthesized track per instrument. Running it again replaces that song.
  *
  *   npx tsx scripts/score-to-job.ts ../training_data/<song>
  */
@@ -16,6 +16,7 @@ import type { Job } from '../src/jobs';
 import { resolveLineup } from '../src/lineup';
 import { partDef, type PartId } from '../src/parts';
 import { peaks, separateAndEncode, writeSheets, type Analysis, type JobResult, type StemInfo } from '../src/pipeline';
+import type { SectionKind } from '../src/structure';
 import { synthesize } from '../src/synth';
 
 const PART_OF: Record<string, PartId> = { vocal: 'vocals', guitar1: 'rhythm_guitar', guitar2: 'lead_guitar', keyboard: 'piano', bass: 'bass', drums: 'drums' };
@@ -36,26 +37,38 @@ const labels = JSON.parse(readFileSync(join(songDir, 'labels.json'), 'utf8')) as
   tempo: number;
   /** As printed; detected from the notes when the score does not say. */
   key?: KeySignature;
-  beatsPerBar: number;
+  totalBeats: number;
+  barStarts: number[];
+  sections: { name: string; kind: SectionKind; start: number; end: number }[];
   bars: number[];
   drumBars?: DrumBar[];
   parts: Record<string, { start: number; duration: number; pitch: number }[]>;
 };
 const alignedPath = join(songDir, 'aligned.json');
-const aligned = existsSync(alignedPath) ? (JSON.parse(readFileSync(alignedPath, 'utf8')) as { audio: string; steady?: { bpm: number; start: number } }) : undefined;
-if (aligned && !aligned.steady) console.warn('The recording has no steady tempo, which the app needs to follow it: using synthesized tracks instead.');
-const recording = aligned?.steady && { path: join(songDir, aligned.audio), ...aligned.steady };
-const halfOfBeats = (labels.bars.length * labels.beatsPerBar) / 2;
+const aligned = existsSync(alignedPath) ? (JSON.parse(readFileSync(alignedPath, 'utf8')) as { audio: string; steady?: { bpm: number; start: number }; tracked?: { bpm: number }; beats: (number | null)[] }) : undefined;
+if (aligned && !aligned.steady && !aligned.tracked) console.warn('The score was not matched to the whole recording, which the app needs to follow it: using synthesized tracks instead.');
+/** A live band: every beat has its own time, and the sheet is written at the printed tempo. */
+const beats = aligned?.tracked && { bpm: labels.tempo, times: aligned.beats as number[] };
+const recordingPath = aligned && (aligned.steady || beats) ? join(songDir, aligned.audio) : undefined;
+const recording = aligned?.steady;
+const halfOfBeats = labels.totalBeats / 2;
 /** How far the ends of the song move at another tempo while its middle stays in place. */
 const shiftAt = (bpm: number) => (recording ? halfOfBeats * (60 / recording.bpm - 60 / bpm) : 0);
 const whole = recording && Math.round(recording.bpm);
 const tempo = !recording ? labels.tempo : whole && Math.abs(shiftAt(whole)) <= MAX_SHIFT_SEC ? whole : Math.round(recording.bpm * 100) / 100;
-const start = recording ? Math.round((recording.start + shiftAt(tempo)) * 1000) / 1000 : 0;
+const start = beats ? beats.times[0] : recording ? Math.round((recording.start + shiftAt(tempo)) * 1000) / 1000 : 0;
 const secondsPerBeat = 60 / tempo;
-let durationSec = labels.bars.length * labels.beatsPerBar * secondsPerBeat + TAIL_SEC;
+/** Song time of a position in the score, in beats. */
+const timeOf = (beat: number) => {
+  if (!beats) return start + beat * secondsPerBeat;
+  const i = Math.min(beats.times.length - 2, Math.floor(beat + 1e-6));
+  return beats.times[i] + (beat - i) * (beats.times[i + 1] - beats.times[i]);
+};
+let durationSec = labels.totalBeats * secondsPerBeat + TAIL_SEC;
 const title = `${labels.title} (bandscore)`;
 
-const analysis: Analysis = { title, parts: [], ...(labels.drumBars ? { printed: { bpm: tempo, start, drums: labels.drumBars } } : {}) };
+const sections = labels.sections.map((s) => ({ ...s, start: timeOf(s.start), end: timeOf(s.end) }));
+const analysis: Analysis = { title, parts: [], ...(beats ? { beats } : {}), ...(sections.length ? { sections } : {}), ...(labels.drumBars ? { printed: { bpm: tempo, start, drums: labels.drumBars } } : {}) };
 for (const [name, notes] of Object.entries(labels.parts)) {
   const id = PART_OF[name];
   if (!id) throw new Error(`No app part for "${name}"`);
@@ -63,7 +76,7 @@ for (const [name, notes] of Object.entries(labels.parts)) {
   for (const n of notes) top.set(n.start, Math.max(n.pitch, top.get(n.start) ?? 0));
   analysis.parts.push({
     id,
-    notes: notes.map((n) => ({ pitch: n.pitch, start: start + n.start * secondsPerBeat, duration: n.duration * secondsPerBeat, velocity: name === 'drums' || n.pitch === top.get(n.start) ? VELOCITY : LOWER_VELOCITY, copied: true })),
+    notes: notes.map((n) => ({ pitch: n.pitch, start: timeOf(n.start), duration: timeOf(n.start + n.duration) - timeOf(n.start), velocity: name === 'drums' || n.pitch === top.get(n.start) ? VELOCITY : LOWER_VELOCITY, copied: true })),
   });
 }
 
@@ -103,13 +116,15 @@ async function recordedStems(path: string): Promise<StemInfo[]> {
   return stemInfos;
 }
 
-const stems = recording ? await recordedStems(recording.path) : await synthesizedStems();
+const stems = recordingPath ? await recordedStems(recordingPath) : await synthesizedStems();
 
 const key = labels.key ?? detectKey(analysis.parts.filter((p) => p.id !== 'drums').flatMap((p) => p.notes));
-const settings = { bpm: tempo, beatOffset: start, keyFifths: key.fifths, keyMode: key.mode, keyName: key.name, subdivision: 4 as const };
+/** A moment inside each bar of two beats. */
+const shortBars = labels.barStarts.filter((b, i) => (labels.barStarts[i + 1] ?? labels.totalBeats) - b === 2).map((b) => Math.round(timeOf(b + 0.5) * 1000) / 1000);
+const settings = { bpm: tempo, beatOffset: start, keyFifths: key.fifths, keyMode: key.mode, keyName: key.name, subdivision: 4 as const, ...(shortBars.length ? { shortBars } : {}) };
 writeFileSync(join(jobDir, 'analysis.json'), JSON.stringify(analysis));
 const result: JobResult = { durationSec, stems, ...(await writeSheets(jobDir, analysis, settings)), detected: settings, settings, accuracy: { percent: 100, source: 'bandscore', parts: Object.fromEntries(analysis.parts.map((p) => [p.id, 100])) }, revision: Date.now() };
-const job: Job = { id, title, fileName: recording ? basename(recording.path) : 'score.txt', createdAt: new Date().toISOString(), status: 'done', stage: 'done', progress: 1, result };
+const job: Job = { id, title, fileName: recordingPath ? basename(recordingPath) : 'score.txt', createdAt: new Date().toISOString(), status: 'done', stage: 'done', progress: 1, result };
 writeFileSync(join(jobDir, 'job.json'), JSON.stringify(job, null, 2));
 console.log(`${title}: ${durationSec.toFixed(0)} s, ${key.name}, ${result.parts.map((p) => `${p.name} ${p.noteCount}`).join(', ')}`);
 console.log(`Restart the server, then open it in the app (id ${id}).`);

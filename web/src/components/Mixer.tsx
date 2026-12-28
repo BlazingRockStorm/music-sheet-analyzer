@@ -117,12 +117,37 @@ export function Mixer({ job, mixer }: { job: Job; mixer: MixerApi }) {
         tracks you want. Mixes are kept on the server for 3 hours.
       </p>
 
+      <Sections job={job} mixer={mixer} time={time} />
+
       <div className="tracks">
         {stems.map((stem) => (
           <Track key={stem.id} job={job} stem={stem} mixer={mixer} progress={progress} />
         ))}
       </div>
     </section>
+  );
+}
+
+/** The parts of the song along the timeline; a click plays from there. */
+function Sections({ job, mixer, time }: { job: Job; mixer: MixerApi; time: number }) {
+  const sections = job.result!.sections ?? [];
+  if (sections.length === 0) return null;
+  return (
+    <div className="sections" aria-label="Song sections">
+      {sections.map((s) => (
+        <button
+          key={s.start}
+          type="button"
+          className={`section section-${s.kind} ${time >= s.start && time < s.end ? 'active' : ''}`}
+          // A hair later: players round a seek down, which would land in the section before.
+          onClick={() => mixer.seek(s.start + 0.02)}
+          title={`${s.name}, ${formatTime(s.start)}–${formatTime(s.end)}. Named automatically from chords and voice.`}
+        >
+          <span>{s.name}</span>
+          <span className="section-time">{formatTime(s.start)}</span>
+        </button>
+      ))}
+    </div>
   );
 }
 

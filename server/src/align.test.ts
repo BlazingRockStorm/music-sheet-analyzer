@@ -55,3 +55,18 @@ test('fits one steady tempo to a song played to a click', () => {
   assert.equal(transposition, 0);
   assert.ok(worstError(beats, truth) < 0.015, `worst error ${worstError(beats, truth)}`);
 });
+
+test('follows a live band whose tempo wanders, after a count-in that is not in the score', () => {
+  const notes = song();
+  const times = [2.5];
+  for (let beat = 0; beat < BEATS + 1; beat++) times.push(times.at(-1)! + PERIOD * (1 + 0.04 * Math.sin(beat / 11)));
+  const truth = (beat: number) => times[Math.floor(beat)] + (beat % 1) * (times[Math.floor(beat) + 1] - times[Math.floor(beat)]);
+  const audio = synthesize(notes, truth, truth(BEATS) + 1, ALIGN_SR);
+  const countIn: AlignNote[] = [0, 1, 2, 3].map((start) => ({ start, duration: 0.25, pitch: 42, drum: true }));
+  synthesize(countIn, (b) => 2.5 + (b - 4) * PERIOD, 2.5, ALIGN_SR).forEach((v, i) => (audio[i] += v));
+  const result = alignScore(audio, notes, BEATS, BPM);
+  assert.equal(result.steady, undefined);
+  assert.ok(result.tracked, 'the beats were not followed');
+  assert.ok(result.beats.every((t) => t !== null));
+  assert.ok(worstError(result.beats, truth) < 0.03, `worst error ${worstError(result.beats, truth)}`);
+});

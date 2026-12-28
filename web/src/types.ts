@@ -63,7 +63,8 @@ export interface ChatMessage {
 }
 
 export interface StemInfo {
-  id: StemId;
+  /** "crowd" is the audience before and after the music. */
+  id: StemId | 'crowd';
   name: string;
   color: string;
   file: string;
@@ -87,12 +88,23 @@ export interface Accuracy {
   parts: Partial<Record<StemId, number>>;
 }
 
+export interface Section {
+  kind: 'intro' | 'verse' | 'pre-chorus' | 'chorus' | 'bridge' | 'interlude' | 'outro';
+  name: string;
+  /** Seconds. */
+  start: number;
+  end: number;
+}
+
 export interface JobResult {
   durationSec: number;
   stems: StemInfo[];
   parts: PartOutput[];
   full: { musicxml: string; midi: string } | null;
   timelineOrigin: number;
+  /** Set when the sheet follows a tempo that wanders; timelineOrigin then counts in even beats (see followTime). */
+  beats?: { bpm: number; times: number[] };
+  sections?: Section[];
   detected: ScoreSettings & { keyName: string };
   settings: ScoreSettings & { keyName: string };
   accuracy?: Accuracy;

@@ -20,7 +20,9 @@ const TRUSTED = 0.3;
 interface Labels {
   title: string;
   tempo: number;
-  beatsPerBar: number;
+  /** Beat each played bar starts on. */
+  barStarts: number[];
+  totalBeats: number;
   bars: number[];
   parts: Record<string, { start: number; duration: number; pitch: number; bar: number; uncertain?: true }[]>;
   /** Hits without a pitch: muted strings, shouts. */
@@ -46,12 +48,12 @@ const labels = JSON.parse(readFileSync(join(dir, 'labels.json'), 'utf8')) as Lab
 const audio = await decodeMono(audioPath, ALIGN_SR);
 const seconds = audio.length / ALIGN_SR;
 const notes: AlignNote[] = Object.entries(labels.parts).flatMap(([part, list]) => list.map((n) => ({ ...n, drum: part === 'drums' })));
-const totalBeats = labels.bars.length * labels.beatsPerBar;
+const { totalBeats, barStarts } = labels;
 const alignment = alignScore(audio, notes, totalBeats, labels.tempo);
 if (!alignment.segments.length) stop('The score does not match this recording anywhere. Is it the right song and version?');
 
-// One tempo that fits the whole song places every beat, also those without clear onsets.
-const trusted = alignment.beats.map((t, b) => t !== null && (alignment.steady !== undefined || alignment.confidence[b] >= TRUSTED));
+// One tempo, or the beats of the band, that fits the whole song places every beat, also those without clear onsets.
+const trusted = alignment.beats.map((t, b) => t !== null && (alignment.steady !== undefined || alignment.tracked !== undefined || alignment.confidence[b] >= TRUSTED));
 const parts = Object.fromEntries(
   Object.entries(labels.parts).map(([part, list]) => [
     part,
@@ -78,6 +80,8 @@ writeFileSync(
     audio: AUDIO,
     transposition: alignment.transposition,
     steady: alignment.steady,
+    tracked: alignment.tracked,
+    barStarts,
     beats: alignment.beats.map((t) => (t === null ? null : round(t))),
     confidence: alignment.confidence.map((c) => Number(c.toFixed(2))),
     segments: alignment.segments,
@@ -102,7 +106,7 @@ const periods = alignment.beats.flatMap((t, b) => {
 console.log(`${labels.title}: recording ${clock(seconds)}, ${trusted.filter(Boolean).length} of ${totalBeats} beats placed`);
 if (periods.length) console.log(`  tempo ${(60 / percentile(periods, 50)).toFixed(1)} BPM (score says ${labels.tempo})${alignment.steady ? ', steady from start to end' : ''}`);
 if (alignment.transposition) console.log(`  the recording sounds ${alignment.transposition} semitone(s) from the score`);
-const barAt = (beat: number) => labels.bars[Math.floor(beat / labels.beatsPerBar)];
+const barAt = (beat: number) => labels.bars[barStarts.findLastIndex((b) => b <= beat)];
 let heard = 0;
 let next = 0;
 for (const s of alignment.segments) {
@@ -115,8 +119,8 @@ for (const s of alignment.segments) {
 if (next < totalBeats) console.log(`  not in the recording: written bars ${barAt(next)}-${barAt(totalBeats - 1)} (${totalBeats - next} beats)`);
 if (seconds - heard > 2) console.log(`  not in the score: ${clock(heard)}-${clock(seconds)}`);
 const weak = labels.bars.flatMap((bar, i) => {
-  const from = i * labels.beatsPerBar;
-  const beats = trusted.slice(from, from + labels.beatsPerBar);
+  const from = barStarts[i];
+  const beats = trusted.slice(from, barStarts[i + 1] ?? totalBeats);
   return alignment.beats[from] !== null && beats.some((ok) => !ok) ? [`${bar} at ${clock(alignment.beats[from]!)}`] : [];
 });
 if (weak.length) console.log(`  left out in part, few clear onsets: ${weak.join(', ')}`);

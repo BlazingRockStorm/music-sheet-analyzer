@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { fileUrl } from './api';
-import type { Job, StemId } from './types';
+import type { Job, StemInfo } from './types';
 
 export interface ChannelState {
   volume: number;
@@ -19,7 +19,7 @@ export interface Mixer {
   seek: (sec: number) => void;
   /** Read the playhead without re-rendering (for animation loops). */
   getTime: () => number;
-  setChannel: (id: StemId, patch: Partial<ChannelState>) => void;
+  setChannel: (id: StemInfo['id'], patch: Partial<ChannelState>) => void;
 }
 
 /** Max tolerated drift between stems before a follower is re-aligned to the leader. */
@@ -124,7 +124,7 @@ export function useMixer(job: Job): Mixer {
     elements.current.forEach((el) => (el.currentTime = Math.max(0, sec)));
   }, []);
 
-  const setChannel = useCallback((id: StemId, patch: Partial<ChannelState>) => {
+  const setChannel = useCallback((id: StemInfo['id'], patch: Partial<ChannelState>) => {
     setChannels((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
   }, []);
 

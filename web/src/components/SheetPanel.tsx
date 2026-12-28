@@ -2,10 +2,10 @@ import { CursorType, OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
 import { Component, useEffect, useRef, useState, type ReactNode } from 'react';
 import { fileUrl, rescoreJob } from '../api';
 import { accuracyHint } from '../format';
-import { moveCursorTo } from '../followCursor';
+import { followTime, moveCursorTo } from '../followCursor';
 import { drawPrintedMarks, readPrintedMarks } from '../printedMarks';
 import type { Mixer } from '../useMixer';
-import type { Job, KeyMode, ScoreSettings } from '../types';
+import type { Job, JobResult, KeyMode, ScoreSettings } from '../types';
 
 const FULL_SCORE = 'full';
 
@@ -86,7 +86,7 @@ export function SheetPanel({ job, mixer, onChange }: Props) {
         <p className="muted small sheet-note">The full score can take several seconds to lay out for a long song; the page is unresponsive meanwhile.</p>
       )}
       <SheetErrorBoundary resetKey={files.musicxml + result.revision}>
-        <SheetViewer url={fileUrl(job, files.musicxml)} zoom={zoom} follow={follow} mixer={mixer} origin={result.timelineOrigin} bpm={result.settings.bpm} />
+        <SheetViewer url={fileUrl(job, files.musicxml)} zoom={zoom} follow={follow} mixer={mixer} origin={result.timelineOrigin} bpm={result.settings.bpm} beats={result.beats} />
       </SheetErrorBoundary>
 
       <p className="muted small sheet-hint">
@@ -97,7 +97,7 @@ export function SheetPanel({ job, mixer, onChange }: Props) {
   );
 }
 
-function SheetViewer({ url, zoom, follow, mixer, origin, bpm }: { url: string; zoom: number; follow: boolean; mixer: Mixer; origin: number; bpm: number }) {
+function SheetViewer({ url, zoom, follow, mixer, origin, bpm, beats }: { url: string; zoom: number; follow: boolean; mixer: Mixer; origin: number; bpm: number; beats: JobResult['beats'] }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const osmdRef = useRef<OpenSheetMusicDisplay | null>(null);
@@ -185,6 +185,7 @@ function SheetViewer({ url, zoom, follow, mixer, origin, bpm }: { url: string; z
     if (state !== 'ready' || !follow) return;
     const osmd = osmdRef.current;
     if (!osmd) return;
+    const onSheet = followTime(beats);
     const measureSec = 240 / bpm; // 4/4: one measure = one whole note
     let lastTarget = -1;
     let frame = 0;
@@ -197,7 +198,7 @@ function SheetViewer({ url, zoom, follow, mixer, origin, bpm }: { url: string; z
       // The sheet may have been swapped out (new file / cleared) since this timer started.
       const cursor = osmdRef.current === osmd ? osmd.cursor : undefined;
       if (!cursor?.Iterator) return;
-      const target = (mixer.getTime() - origin) / measureSec;
+      const target = (onSheet(mixer.getTime()) - origin) / measureSec;
       if (Math.abs(target - lastTarget) < 0.001) return;
       lastTarget = target;
       moveCursorTo(cursor, target);
@@ -205,7 +206,7 @@ function SheetViewer({ url, zoom, follow, mixer, origin, bpm }: { url: string; z
     };
     loop();
     return () => cancelAnimationFrame(frame);
-  }, [state, follow, mixer, origin, bpm, url]);
+  }, [state, follow, mixer, origin, bpm, beats, url]);
 
   return (
     <div ref={scrollRef} className="sheet-scroll">

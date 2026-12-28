@@ -137,12 +137,12 @@ test('transcribed drums are written like the ones copied from a book: beamed, ha
   const xml = buildMusicXml('Beat', [{ def: drums, notes: [...eighths, hit(38, 2), hit(38, 6), hit(36, 0), hit(36, 4)] }], settings);
   assert.deepEqual([...xml.matchAll(/<beam number="1">(\w+)/g)].map((m) => m[1]), ['begin', 'continue', 'continue', 'end', 'begin', 'continue', 'continue', 'end']);
   assert.equal(xml.match(/<stem>down/g)?.length, 2);
-  assert.match(xml, /<sign>F<\/sign>/);
+  assert.match(xml, /<sign>percussion<\/sign>/);
 
   // Everything hit at once: the kick stays although the hands are full.
   const crowded = buildMusicXml('Hit', [{ def: drums, notes: [49, 42, 38, 50, 36].map((p) => hit(p, 0)) }], settings);
   assert.equal(crowded.match(/<stem>down/g)?.length, 1);
-  assert.match(crowded, /<notehead filled="no">diamond/);
+  assert.match(crowded, /<notehead smufl="noteheadXOrnate">x/);
 });
 
 test('a printed drum bar keeps its hi-hat signs, rests, beams and ties', () => {
@@ -163,7 +163,7 @@ test('a printed drum bar keeps its hi-hat signs, rests, beams and ties', () => {
   assert.deepEqual(hats, ['2otrue', '4+', '6otrue', '8+', '14o']); // the next bar starts with a crash: nothing to tie to
   assert.equal(first.notes.find((n) => n.at === 7)?.tacet, true);
 
-  assert.match(drumBarXml(first), /<unpitched><display-step>B<\/display-step><display-octave>3<\/display-octave>.*?<notehead filled="no">diamond<\/notehead>.*?<accent/);
+  assert.match(drumBarXml(first), /<unpitched><display-step>A<\/display-step><display-octave>5<\/display-octave>.*?<notehead smufl="noteheadXOrnate">x<\/notehead>.*?<accent/);
 });
 
 test('the triplet grid splits eighths in three and keeps plain eighths plain', () => {
@@ -240,8 +240,8 @@ test('bars the user supplied replace only their own parts, and a supplied rest s
   const drums = PARTS.find((p) => p.id === 'drums')!;
   const measures = buildMusicXml('Given', [{ def: drums, notes: analysis.parts[0].notes }], settings, undefined, undefined, analysis.given).match(/<measure.*?<\/measure>/g)!;
   assert.deepEqual(measures.map((m) => m.match(/<unpitched>/g)?.length ?? 0), [1, 0, 1, 1]);
-  // As printed: an accented x on the first ledger line, stem down, in a voice of its own.
-  assert.match(measures[3], /<display-step>C<\/display-step><display-octave>4<.*?<stem>down<\/stem><notehead>x<.*?<accent/);
+  // As printed: an accented heavy x on the second ledger line, stem down, in a voice of its own.
+  assert.match(measures[3], /<display-step>C<\/display-step><display-octave>6<.*?<stem>down<\/stem><notehead smufl="noteheadXOrnate">x<.*?<accent/);
   assert.doesNotMatch(measures[3], /<backup>/);
 });
 
@@ -267,4 +267,33 @@ test('a beat of two sixteenth triplets is beamed in threes, in one voice under a
   for (const level of [1, 2]) assert.deepEqual([...xml.matchAll(new RegExp(`<beam number="${level}">(\\w+)`, 'g'))].map((m) => m[1]), ['begin', 'continue', 'end', 'begin', 'continue', 'end']);
   assert.deepEqual([...xml.matchAll(/<tuplet type="(\w+)"/g)].map((m) => m[1]), ['start', 'stop', 'start', 'stop']);
   assert.deepEqual([...xml.matchAll(/<wedge type="(\w+)"/g)].map((m) => m[1]), ['crescendo', 'stop']);
+});
+
+test('every drum sits and looks as in the drum key', () => {
+  const key: [DrumPiece, string, string][] = [
+    ['HF', 'D4', '<notehead>x'], ['K', 'F4', ''], ['F', 'A4', ''], ['S', 'C5', ''], ['T', 'D5', ''], ['H', 'E5', ''], ['R', 'F5', '<notehead>x'], ['HC', 'G5', '<notehead>x'],
+    ['C', 'A5', '<notehead smufl="noteheadXOrnate">x'], ['CC', 'B5', '<notehead smufl="noteheadXOrnate">x'], ['SP', 'C6', '<notehead smufl="noteheadXOrnate">x'], ['CH', 'C6', '<notehead smufl="noteheadXOrnateEllipse">circle-x'],
+  ];
+  const drawn = (note: Parameters<typeof drumRhythm>[0][number]) => {
+    const xml = drumBarXml({ number: 1, notes: [note], oneVoice: true });
+    const [, step, octave] = /<unpitched><display-step>(\w)<\/display-step><display-octave>(\d)/.exec(xml)!;
+    return [step + octave, /<notehead[^>]*>[\w-]+/.exec(xml)?.[0] ?? ''];
+  };
+  for (const [piece, place, head] of key) assert.deepEqual(drawn({ at: 0, piece }), [place, head], piece);
+  assert.deepEqual(drawn({ at: 0, piece: 'R', cup: true }), ['F5', '<notehead filled="yes">diamond']);
+  // The foot is written with the kick, below.
+  assert.match(drumBarXml({ number: 1, notes: [{ at: 0, piece: 'HF' }] }).split('<backup>')[1], /<stem>down/);
+});
+
+test('a printed bar of two beats is written as 2/4 and the bars after it move up', () => {
+  const part = { def: PARTS.find((p) => p.id === 'bass')!, notes: [0, 4, 6].map((beat): Note => ({ pitch: 40, start: beat / 2, duration: 0.5, velocity: 0.7, copied: true })) };
+  const settings: ScoreSettings = { bpm: 120, beatOffset: 0, keyFifths: 0, keyMode: 'major', shortBars: [2.2] };
+  const drums = [{ number: 34, notes: [] }, { number: 35, notes: [], beats: 2 as const }, { number: 36, notes: [] }];
+  const bars = buildMusicXml('t', [part], settings, makeTimeline(settings, [part]), { drums }).split('<measure ').slice(1);
+  assert.deepEqual(bars.map((b) => /number="(\d+)"/.exec(b)![1]), ['34', '35', '36']);
+  assert.deepEqual(bars.map((b) => /<beats>(\d)/.exec(b)?.[1]), ['4', '2', '4']);
+  for (const [bar, length] of [[bars[0], 16], [bars[1], 8], [bars[2], 16]] as const) {
+    assert.match(bar, /<pitch>/);
+    assert.equal([...bar.matchAll(/<duration>(\d+)/g)].reduce((s, m) => s + Number(m[1]), 0), length);
+  }
 });

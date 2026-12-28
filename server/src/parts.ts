@@ -15,7 +15,7 @@ export interface Note {
   copied?: boolean;
 }
 
-export type Clef = 'treble' | 'bass';
+export type Clef = 'treble' | 'bass' | 'percussion';
 
 export interface StaffDef {
   clef: Clef;
@@ -53,7 +53,7 @@ export const PARTS: PartDef[] = [
   { id: 'piano', name: 'Piano', kind: 'pitched', midiProgram: 0, staves: [{ clef: 'treble', minPitch: 60 }, { clef: 'bass', maxPitch: 59 }], writtenOctaveShift: 0, maxPolyphony: 5, color: '#60a5fa' },
   { id: 'other', name: 'Other', kind: 'pitched', midiProgram: 48, staves: [{ clef: 'treble' }], writtenOctaveShift: 0, maxPolyphony: 4, color: '#a78bfa' },
   { id: 'bass', name: 'Bass', kind: 'pitched', midiProgram: 33, staves: [{ clef: 'bass' }], writtenOctaveShift: 1, maxPolyphony: 1, basicPitch: { minFreq: 30, maxFreq: 450 }, color: '#34d399' },
-  { id: 'drums', name: 'Drums', kind: 'drums', midiProgram: 0, staves: [{ clef: 'bass' }], writtenOctaveShift: 0, maxPolyphony: 3, color: '#facc15' },
+  { id: 'drums', name: 'Drums', kind: 'drums', midiProgram: 0, staves: [{ clef: 'percussion' }], writtenOctaveShift: 0, maxPolyphony: 3, color: '#facc15' },
 ];
 
 export function partDef(id: PartId): PartDef {

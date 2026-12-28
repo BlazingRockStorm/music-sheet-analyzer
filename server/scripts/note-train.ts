@@ -245,7 +245,8 @@ if (mode === 'eval' && existsSync(MODELS)) {
 const heard = await heldOut(takes);
 const onsetThreshold = pickThreshold('onset', [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5], (t) => noteScore(heard, t));
 const holdThreshold = pickThreshold('hold', [0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5], (t) => holdScore(heard, t));
-for (const song of new Set(takes.map((t) => t.song))) report(`not trained on ${song}`, noteScore(heard.filter((h) => h.take.song === song), onsetThreshold));
+const recordingOf = new Map(listSongs().map((s) => [s.name, s.recording]));
+for (const song of new Set(takes.map((t) => t.song))) report(`not trained on ${song} (${recordingOf.get(song)})`, noteScore(heard.filter((h) => h.take.song === song), onsetThreshold));
 report('not trained on, all', noteScore(heard, onsetThreshold));
 const folds = certainty(heard, onsetThreshold, holdThreshold);
 const calibrationOf = (list: typeof folds) => calibrate(list.flatMap((f) => f.candidates), list.reduce((n, f) => n + f.written, 0));

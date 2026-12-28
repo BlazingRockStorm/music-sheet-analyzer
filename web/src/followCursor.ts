@@ -2,6 +2,18 @@ import type { Cursor } from 'opensheetmusicdisplay';
 
 const EPS = 1e-6;
 
+/** Song time to time on the sheet, which is written at an even tempo even where the band sped up or slowed down. */
+export function followTime(beats: { bpm: number; times: number[] } | undefined): (time: number) => number {
+  if (!beats) return (time) => time;
+  const { bpm, times } = beats;
+  let i = 0;
+  return (time) => {
+    while (i > 0 && times[i] > time) i--;
+    while (i + 2 < times.length && times[i + 1] <= time) i++;
+    return times[0] + ((i + (time - times[i]) / (times[i + 1] - times[i])) * 60) / bpm;
+  };
+}
+
 /** Puts the cursor on the last note at or before `target` (whole notes from the start), redrawing it once. */
 export function moveCursorTo(cursor: Cursor, target: number): void {
   if (cursor.Iterator.CurrentEnrolledTimestamp.RealValue > target + EPS) cursor.reset();

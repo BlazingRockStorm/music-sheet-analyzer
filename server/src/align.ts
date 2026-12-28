@@ -1,3 +1,4 @@
+import { trackBeats } from './beats';
 import { bandFlux, detrend, fft, percentile } from './dsp';
 
 /**
@@ -5,6 +6,7 @@ import { bandFlux, detrend, fft, percentile } from './dsp';
  *
  * 0. Steady tempo: a song recorded to a click fits one tempo and one starting point from end to end. That is tried
  *    first, because it holds even where a dense mix says little about any single bar. Otherwise:
+ *    A live recording without a click is tried the same way on the beats of the band, followed one by one.
  * 1. Tuning: the recording may sound some semitones off the score; a low-resolution pass picks the best shift.
  * 2. Coarse: dynamic time warping on harmony (chroma) and drum onsets. Stretches that exist on only one side
  *    (an intro, a hidden track, a repeat the band dropped) are skipped instead of being forced onto the score.
@@ -29,6 +31,8 @@ export interface Alignment {
   transposition: number;
   /** Set when the whole song keeps one tempo: beat b is at start + b * 60 / bpm. */
   steady?: { bpm: number; start: number };
+  /** Set when the band kept no steady tempo but its beats could be followed from end to end: their average tempo. */
+  tracked?: { bpm: number; agreement: number };
 }
 
 export const ALIGN_SR = 22050;
@@ -405,6 +409,62 @@ function fitSteadyTempo(a: Features, onset: (band: number, time: number) => numb
   return { bpm: fit.bpm, start: fit.start, transposition, agreement: windows ? agreeing / windows : 0 };
 }
 
+/** Beats the score may lie away from where it would start if it ended with the recording or began with it. */
+const LEAD_BEATS = 8;
+
+/**
+ * Lays the whole score on beats followed through a recording without a click: only the beat it starts on is unknown.
+ * Every window of the song must then sound best exactly there, and not some beats earlier or later.
+ */
+function fitTrackedBeats(a: Features, onset: (band: number, time: number) => number, notes: AlignNote[], beats: number, times: number[]) {
+  if (times.length < beats) return null;
+  const average = (times.at(-1)! - times[0]) / (times.length - 1);
+  const timeOf = (beat: number) => {
+    const i = Math.max(0, Math.min(times.length - 2, Math.floor(beat)));
+    return times[i] + (beat - i) * (times[i + 1] - times[i]);
+  };
+  const s = scoreFeatures(notes, beats, average);
+  const perBeat = (average * ALIGN_SR) / HOP;
+  // Single hits lie a little off the smoothed beats.
+  const near = (band: number, time: number) => Math.max(...[-0.024, -0.012, 0, 0.012, 0.024].map((d) => onset(band, time + d)));
+  const match = (from: number, to: number, first: number, semitones: number) => {
+    let sum = 0;
+    let total = 0;
+    for (const n of notes) {
+      if (n.start < from || n.start >= to) continue;
+      for (const band of onsetBands(n)) {
+        sum += onsetWeight(n) * near(band, timeOf(first + n.start));
+        total += onsetWeight(n);
+      }
+    }
+    let dot = 0;
+    let frames = 0;
+    for (let i = Math.round(from * perBeat); i < Math.min(s.frames, Math.round(to * perBeat)); i++) {
+      const j = Math.round((timeOf(first + i / perBeat) * ALIGN_SR) / HOP);
+      if (j < 0 || j >= a.frames) continue;
+      for (let c = 0; c < 12; c++) dot += s.chroma[i * 12 + c] * a.chroma[j * 12 + ((c + semitones + 12) % 12)];
+      frames++;
+    }
+    return (total ? sum / total : 0) + (frames ? dot / frames : 0);
+  };
+  const best = (values: number[], score: (v: number) => number) => values.map((v) => ({ v, score: score(v) })).reduce((p, c) => (c.score > p.score ? c : p)).v;
+  const firsts = Array.from({ length: times.length - beats + 1 + 2 * LEAD_BEATS }, (_, i) => i - LEAD_BEATS);
+  const shifts = Array.from({ length: 12 }, (_, i) => i - 5);
+  let transposition = 0;
+  const first = best(firsts, (f) => match(0, beats, f, 0));
+  transposition = best(shifts, (x) => match(0, beats, first, x));
+
+  let windows = 0;
+  let agreeing = 0;
+  for (let from = 0; from + GRID_WINDOW_BEATS <= beats; from += GRID_WINDOW_BEATS) {
+    const at = (shift: number) => match(from, from + GRID_WINDOW_BEATS, first + shift, transposition);
+    const here = at(0);
+    windows++;
+    if ([0.5, 1, 2, 3, 4, 8].every((d) => here > at(d) && here > at(-d))) agreeing++;
+  }
+  return { times: Array.from({ length: beats }, (_, b) => timeOf(first + b)), transposition, bpm: 60 / average, agreement: windows ? agreeing / windows : 0 };
+}
+
 export function alignScore(audio: Float32Array, notes: AlignNote[], beats: number, bpm: number): Alignment {
   const a = audioFeatures(audio);
   const fine = bandFlux(audio, ALIGN_SR, ONSET_BANDS, FINE_FFT, FINE_HOP);
@@ -435,6 +495,18 @@ export function alignScore(audio: Float32Array, notes: AlignNote[], beats: numbe
       result.confidence[b] = confidence[k];
     });
     return result;
+  }
+
+  const tracked = fitTrackedBeats(a, onset, notes, beats, trackBeats(audio, ALIGN_SR, bpm, 0, audio.length / ALIGN_SR));
+  if (tracked && tracked.agreement >= GRID_AGREEMENT) {
+    const { times, confidence } = refine(tracked.times, 0, notes, onset);
+    return {
+      beats: times,
+      confidence,
+      segments: [{ fromBeat: 0, toBeat: beats, fromTime: times[0], toTime: times.at(-1)! }],
+      transposition: tracked.transposition,
+      tracked: { bpm: tracked.bpm, agreement: tracked.agreement },
+    };
   }
 
   const coarse = decimate(a, TUNING_DECIMATION);

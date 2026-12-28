@@ -1236,3 +1236,43 @@ code {
 .mix-error {
   margin: -4px 0 12px;
 }
+
+.sections {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 14px;
+}
+
+.section {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
+.section:hover,
+.section.active {
+  border-color: var(--accent);
+}
+
+.section.active {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+.section-chorus {
+  font-weight: 600;
+}
+
+.section-time {
+  opacity: 0.6;
+  font-size: 0.75rem;
+  font-weight: 400;
+}

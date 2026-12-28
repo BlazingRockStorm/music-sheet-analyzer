@@ -1,4 +1,4 @@
-import { drumBarXml, hasTriplets, type DrumBar, type DrumPiece } from './drum-notation';
+import { drumBarXml, hasTriplets, isFoot, type DrumBar, type DrumPiece } from './drum-notation';
 import { eighth, NOTE_VALUES, tripletXml, type Grid, type NoteValue } from './rhythm';
 import type { Clef, Note, PartDef, StaffDef } from './parts';
 
@@ -63,6 +63,16 @@ function barsUntil(tl: Timeline, lastTick: number): Bar[] {
     start += beats * tl.grid;
   } while (start <= lastTick);
   return bars;
+}
+
+function printedLayout({ drums }: PrintedBars, grid: Grid): Bar[] {
+  let start = 0;
+  return drums.map((d): Bar => {
+    const beats: Bar['beats'] = d.beats ?? 4;
+    const bar = { start, beats };
+    start += beats * grid;
+    return bar;
+  });
 }
 
 /** Nearest grid position of a time, in ticks. */
@@ -163,17 +173,17 @@ function pitchXml(midi: number, keyFifths: number): string {
 }
 
 /** Drums by General MIDI key. */
-const DRUM_PIECE: Record<number, DrumPiece> = { 36: 'K', 38: 'S', 42: 'HC', 46: 'HO', 43: 'F', 47: 'T', 50: 'H', 49: 'C', 51: 'R', 55: 'SP' };
+const DRUM_PIECE: Record<number, DrumPiece> = { 36: 'K', 38: 'S', 42: 'HC', 46: 'HO', 43: 'F', 47: 'T', 50: 'H', 49: 'C', 51: 'R', 55: 'SP', 44: 'HF', 52: 'CH', 57: 'CC' };
 
 /** Transcribed drums as bars of the same staff that scores copied from a book use. Open hi-hats are not told apart. */
 export function drumBars(part: ScorePart, tl: Timeline): DrumBar[] {
   const layout: Bar[] = barsUntil(tl, Math.max(0, ...part.notes.map((n) => toGrid(n.start, tl))));
   const bars = layout.map(({ beats }, m): DrumBar => ({ number: m + 1, notes: [], ...(beats === 2 ? { beats } : {}) }));
   // Hands and feet are limited separately, so that a busy moment does not lose its kick.
-  const [feet, hands] = [true, false].map((kick) => staffEvents({ def: part.def, notes: part.notes.filter((n) => (DRUM_PIECE[n.pitch] === 'K') === kick) }, part.def.staves[0], tl));
+  const [feet, hands] = [true, false].map((kick) => staffEvents({ def: part.def, notes: part.notes.filter((n) => (n.pitch in DRUM_PIECE && isFoot(DRUM_PIECE[n.pitch])) === kick) }, part.def.staves[0], tl));
   for (const { start, pitches } of [...hands, ...feet]) {
     const m = layout.findLastIndex((b) => b.start <= start);
-    for (const piece of pitches.flatMap((p) => DRUM_PIECE[p] ?? [])) bars[m].notes.push({ at: start - layout[m].start, piece, ...(piece === 'C' || piece === 'SP' ? { accent: true } : {}) });
+    for (const piece of pitches.flatMap((p) => DRUM_PIECE[p] ?? [])) bars[m].notes.push({ at: start - layout[m].start, piece });
   }
   return bars;
 }
@@ -190,6 +200,7 @@ function layersOf(def: PartDef): Layer[] {
 }
 
 function clefXml(clef: Clef, number: number): string {
+  if (clef === 'percussion') return `<clef number="${number}"><sign>percussion</sign></clef>`;
   const [sign, line] = clef === 'treble' ? ['G', 2] : ['F', 4];
   return `<clef number="${number}"><sign>${sign}</sign><line>${line}</line></clef>`;
 }
@@ -252,13 +263,15 @@ function staffMeasureXml(events: Event[], { start: measureStart, beats }: Bar, c
   return xml;
 }
 
-export function buildMusicXml(title: string, parts: ScorePart[], settings: ScoreSettings, tl = makeTimeline(settings, parts), printed?: PrintedBars, given: GivenBars[] = []): string {
+export function buildMusicXml(title: string, parts: ScorePart[], settings: ScoreSettings, tl = makeTimeline(settings, parts), printed?: PrintedBars, given: GivenBars[] = [], sections: { name: string; start: number }[] = []): string {
   const { grid } = tl;
   const layersByPart = parts.map((p) => layersOf(p.def));
   const eventsByPart = parts.map((p, pi) => layersByPart[pi].map((l) => staffEvents(p, l.staff, tl)));
   const lastTick = Math.max(1, ...eventsByPart.flat(2).map((e) => e.end));
-  const bars = printed ? printed.drums.map((_, m): Bar => ({ start: m * 4 * grid, beats: 4 })) : barsUntil(tl, lastTick - 1);
+  const bars = printed ? printedLayout(printed, grid) : barsUntil(tl, lastTick - 1);
   const measureCount = bars.length;
+  const barNear = (tick: number) => bars.reduce((best, b, m) => (Math.abs(b.start - tick) < Math.abs(bars[best].start - tick) ? m : best), 0);
+  const sectionAt = new Map(sections.map((s) => [barNear(toGrid(s.start, tl)), s.name]));
   const drumsOf = (p: ScorePart) => {
     if (printed) return printed.drums;
     const own = drumBars(p, tl);
@@ -304,6 +317,7 @@ export function buildMusicXml(title: string, parts: ScorePart[], settings: Score
             if (tl.swing) xml += '<direction placement="above"><direction-type><words font-size="9">Swing 16ths</words></direction-type></direction>';
           }
         }
+        if (pi === 0 && sectionAt.has(m)) xml += `<direction placement="above"><direction-type><words font-weight="bold" font-size="12">${escapeXml(sectionAt.get(m)!)}</words></direction-type></direction>`;
         if (isDrums) xml += drumBarXml(drumsByPart[pi]![m] ?? { number: m + 1, notes: [], ...(beats === 2 ? { beats } : {}) }, grid, perStep[pi]);
         else layersByPart[pi].forEach((layer, li) => {
           if (li > 0) xml += `<backup><duration>${beats * grid}</duration></backup>`;

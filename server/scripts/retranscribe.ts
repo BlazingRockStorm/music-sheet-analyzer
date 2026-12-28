@@ -13,6 +13,7 @@ import { estimateAccuracy } from '../src/accuracy';
 import { decodeMono } from '../src/audio';
 import { transcribeDrums } from '../src/drums';
 import { detectKey } from '../src/analysis';
+import { fromBarOne } from '../src/form';
 import { PARTS } from '../src/parts';
 import { partKind, useGivenBars, writeSheets, type Analysis } from '../src/pipeline';
 import { transcribePitched } from '../src/transcribe';
@@ -34,9 +35,12 @@ for (const part of old.parts) {
   const def = PARTS.find((p) => p.id === part.id)!;
   const audio = await decodeMono(path.join(dir, job.result.stems.find((s: { id: string }) => s.id === part.id).file), 22050);
   const { notes, expected } = def.kind === 'drums' ? transcribeDrums(audio, { toms: job.plan.drumToms ?? [], cymbals: job.plan.drumCymbals ?? [] }) : await transcribePitched(audio, def, () => {});
-  analysis.parts.push({ id: part.id, notes });
+  // As when the song was first heard: nothing from the audience, nor from the count-in.
+  const { span } = old;
+  const music = span ? notes.filter((n) => n.start >= span.start - 0.05 && n.start < span.end) : notes;
+  analysis.parts.push({ id: part.id, notes: span && span.start > 0 ? fromBarOne(music, job.result.settings) : music });
   heard.push({ id: part.id, expected });
-  console.log(`${def.name}: ${part.notes.length} → ${notes.length} notes`);
+  console.log(`${def.name}: ${part.notes.length} → ${analysis.parts.at(-1)!.notes.length} notes`);
 }
 
 let settings = job.result.settings;

@@ -1,8 +1,8 @@
 import type { OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
 
 /**
- * Notation of printed drum staves that OSMD does not draw: ties from open to closed hi-hat, parentheses, and the
- * circle around long cymbal notes.
+ * Notation of drum staves that OSMD does not draw: ties from open to closed hi-hat, parentheses, and the heavy x of
+ * crash, splash and china.
  * They are read from the MusicXML and drawn into the rendered SVG.
  */
 interface NoteRef {
@@ -19,7 +19,7 @@ export interface PrintedMarks {
   ties: { from: NoteRef; to: NoteRef }[];
   /** With a text such as "1×tacet" below the staff. */
   parentheses: { note: NoteRef; text?: string }[];
-  circles: NoteRef[];
+  heavy: NoteRef[];
   /** Measures printed as "2x ( ... )". */
   alternatives: number[];
 }
@@ -37,7 +37,7 @@ export function readPrintedMarks(xml: string): { xml: string; marks: PrintedMark
   }
   const part = [...doc.querySelectorAll('part')].find((p) => p.querySelector(PRINTED))!;
   const divisions = Number(part.querySelector('divisions')!.textContent);
-  const marks: PrintedMarks = { staff, ties: [], parentheses: [], circles: [], alternatives: [] };
+  const marks: PrintedMarks = { staff, ties: [], parentheses: [], heavy: [], alternatives: [] };
   let open: NoteRef | undefined;
 
   [...part.querySelectorAll(':scope > measure')].forEach((measure, m) => {
@@ -68,7 +68,8 @@ export function readPrintedMarks(xml: string): { xml: string; marks: PrintedMark
         below?.remove();
         below = undefined;
       }
-      if (notehead?.textContent === 'diamond' && duration >= 2 * divisions) marks.circles.push(ref);
+      // Half and whole notes have a hollow x of their own.
+      if (notehead?.getAttribute('smufl')?.startsWith('noteheadXOrnate') && duration < 2 * divisions) marks.heavy.push(ref);
       const tied = [...el.querySelectorAll('tied')];
       const has = (type: string) => tied.some((t) => t.getAttribute('type') === type);
       if (has('stop') && open) marks.ties.push({ from: open, to: ref });
@@ -140,9 +141,13 @@ export function drawPrintedMarks(osmd: OpenSheetMusicDisplay, marks: PrintedMark
     const staffBottom = measureAt(note.measure).stave.getYForLine(4);
     if (text) add(h.svg, 'text', { x: h.x, y: staffBottom + 46, 'text-anchor': 'middle', 'font-family': 'Times New Roman, serif', 'font-size': 13 }).textContent = text;
   }
-  for (const ref of marks.circles) {
+  // A plain x lies underneath: thicken its strokes and give them the broad ends of an engraved crash.
+  const ARM = 4.6;
+  for (const ref of marks.heavy) {
     const h = headOf(ref);
-    if (h) add(h.svg, 'circle', { cx: h.x, cy: h.y, r: 8.5, fill: 'none', stroke: '#000', 'stroke-width': 1.1 });
+    if (!h) continue;
+    add(h.svg, 'path', { d: `M${h.x - ARM} ${h.y - ARM}L${h.x + ARM} ${h.y + ARM}M${h.x - ARM} ${h.y + ARM}L${h.x + ARM} ${h.y - ARM}`, stroke: '#000', 'stroke-width': 2, fill: 'none' });
+    for (const [dx, dy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) add(h.svg, 'circle', { cx: h.x + dx * (ARM - 0.4), cy: h.y + dy * (ARM - 0.4), r: 1.7, fill: '#000' });
   }
 
   const box = (m: number) => {
