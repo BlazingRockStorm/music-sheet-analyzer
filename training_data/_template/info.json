@@ -2,5 +2,6 @@
   "title": "",
   "artist": "",
   "recording": "record",
-  "verified": false
+  "verified": false,
+  "use": "train"
 }

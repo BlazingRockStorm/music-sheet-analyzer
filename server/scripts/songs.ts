@@ -1,5 +1,5 @@
 /**
- * Songs to train on, those marked "verified" in info.json: training_data/<song> aligned to its recording, and the recording's stems in the app.
+ * Songs to train on, those marked "verified" and not "use": "test" in info.json: training_data/<song> aligned to its recording, and the recording's stems in the app.
  * WITHOUT=<folder> leaves a song out, to see what it adds.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
@@ -29,8 +29,9 @@ export function listSongs(): Song[] {
     const aligned = join(root, name, 'aligned.json');
     const stems = join(JOBS_DIR, `score-${name}`, 'stems');
     if (!existsSync(aligned) || !existsSync(stems) || process.env.WITHOUT === name) return [];
-    const { recording, verified } = JSON.parse(readFileSync(join(root, name, 'info.json'), 'utf8')) as { recording: Song['recording']; verified: boolean };
-    if (!verified) return [];
+    const { recording, verified, use } = JSON.parse(readFileSync(join(root, name, 'info.json'), 'utf8')) as { recording: Song['recording']; verified: boolean; use?: 'train' | 'test' };
+    // A test song must stay unheard, or its score says nothing about new songs.
+    if (!verified || use === 'test') return [];
     const { parts, beats, barStarts } = JSON.parse(readFileSync(aligned, 'utf8')) as { parts: Song['parts']; beats: (number | null)[]; barStarts?: number[] };
     const starts = barStarts ?? Array.from({ length: Math.ceil(beats.length / 4) }, (_, i) => 4 * i);
     const bars = starts.flatMap((b, bar) => (beats[b] != null ? [{ bar, t: beats[b] }] : []));

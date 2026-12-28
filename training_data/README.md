@@ -7,7 +7,7 @@ Mỗi bài hát là một thư mục, đặt tên theo `nghe-si--ten-bai` để 
 ```
 training_data/
   nghe-si--ten-bai/
-    info.json         tên bài, nghệ sĩ, hai nhãn
+    info.json         tên bài, nghệ sĩ, các nhãn
     input.mp3         file nhạc của bài
     bandscore/        ảnh music tab/bandscore, mỗi trang một ảnh, đánh số theo thứ tự
       01.jpg
@@ -30,6 +30,7 @@ Rồi điền `info.json`, bỏ ảnh vào `bandscore/` và chép file nhạc v�
 | `artist` | Tên nghệ sĩ |
 | `recording` | Nhãn 1: `record` (bản thu studio) hoặc `live` (bản live) |
 | `verified` | Nhãn 2: `true` khi bài có đủ nhạc và ảnh bandscore, và đã được người kiểm tra. Chỉ bài `true` mới được dùng để train |
+| `use` | `train`: model học bài này. `test`: chỉ dùng để chấm điểm, không bao giờ đưa vào train, kể cả khi `verified` là `true` |
 
 ## Ảnh music tab/bandscore
 
