@@ -4,7 +4,7 @@ import { detectKey, estimateTempo, keyFromFifths } from './analysis';
 import { PARTS, type Note } from './parts';
 import { drumBarXml, drumRhythm, notateDrums, type DrumMarks, type DrumPiece } from './drum-notation';
 import { useGivenBars } from './pipeline';
-import { buildMusicXml, makeTimeline, splitDuration, staffEvents, type ScoreSettings } from './score';
+import { buildMusicXml, drumBars, makeTimeline, splitDuration, staffEvents, type ScoreSettings } from './score';
 
 const piano = PARTS.find((p) => p.id === 'piano')!;
 const vocals = PARTS.find((p) => p.id === 'vocals')!;
@@ -296,4 +296,15 @@ test('a printed bar of two beats is written as 2/4 and the bars after it move up
     assert.match(bar, /<pitch>/);
     assert.equal([...bar.matchAll(/<duration>(\d+)/g)].reduce((s, m) => s + Number(m[1]), 0), length);
   }
+});
+
+test('transcribed hits on sixths of a beat are written as two triplets, sixteenths are not', () => {
+  const part = (hits: number[]) => ({ def: PARTS.find((p) => p.id === 'drums')!, notes: [0, ...hits].map((beat): Note => ({ pitch: 42, start: beat * 0.75, duration: 0.1, velocity: 0.5 })) });
+  const at = (hits: number[], swing: boolean) => {
+    const settings: ScoreSettings = { bpm: 80, beatOffset: 0, keyFifths: 0, keyMode: 'major', swing };
+    return drumBars(part(hits), makeTimeline(settings, [part(hits)]))[0].notes.map((n) => Math.round(n.at * 100) / 100);
+  };
+  assert.deepEqual(at([3.13, 3.33, 3.63], true), [0, 12.67, 13.33, 14.67]);
+  assert.deepEqual(at([3, 3.32, 3.5, 3.82], true), [0, 12, 13, 14, 15]);
+  assert.deepEqual(at([3, 3.25, 3.5, 3.75], false), [0, 12, 13, 14, 15]);
 });

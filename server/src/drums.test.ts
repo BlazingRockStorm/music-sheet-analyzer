@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeDrumHits, DRUM_SR, labelToms, MODEL_CLASSES, onsetExamples, type OnsetExample } from './drums';
+import { decodeDrumHits, DRUM_SR, labelToms, MODEL_CLASSES, onsetExamples, transcribeDrums, type OnsetExample } from './drums';
 
 test('toms are split by pitch; a known kit fixes how many drums there are', () => {
   // Two rack-tom pitches close together (~1.1×) and a floor tom far below.
@@ -39,4 +39,21 @@ test('sound far below the real hits is leakage, not drums', () => {
   burst(3, 0.01);
   burst(4, 0.5);
   assert.deepEqual(onsetExamples(audio).map((o) => Math.round(o.time)), [1, 3, 4]);
+});
+
+test('a short cymbal struck alone in silence is a splash', () => {
+  const sr = 22050;
+  const audio = new Float32Array(sr * 6);
+  let seed = 3;
+  const noise = () => ((seed = (seed * 48271) % 2147483647) / 2147483647) * 2 - 1;
+  let [p1, p2] = [0, 0];
+  for (let i = 0; i < sr * 2; i++) {
+    const raw = noise();
+    // Differences of noise: hardly anything below 3 kHz.
+    audio[3 * sr + i] = 0.2 * Math.exp(-i / sr / 0.2) * (raw - 2 * p1 + p2);
+    [p1, p2] = [raw, p1];
+  }
+  const cymbals = transcribeDrums(audio).notes.filter((n) => Math.abs(n.start - 3) < 0.1).map((n) => n.pitch);
+  assert.ok(cymbals.some((p) => [55, 49, 42, 46, 51].includes(p)), `heard ${cymbals}`);
+  assert.ok(!cymbals.includes(36) && !cymbals.includes(38));
 });

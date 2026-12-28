@@ -8,6 +8,8 @@ const CRASH = 49;
 const SNARE = 38;
 /** A bar of two beats is rare: it has to explain the bars after it this much better than leaving it out. */
 const SHORT_BAR_COST = 9;
+/** How much the song's own drum pattern counts when the bars are counted again. */
+const PATTERN_WEIGHT = 0.5;
 
 /** Pitch classes sounding in each beat, for the bass and for the other harmony instruments. */
 export function beatChroma(parts: Parts, beats: number[]): Float64Array[] {
@@ -42,7 +44,9 @@ export function similarity(a: ArrayLike<number>, b: ArrayLike<number>, from = 0,
 
 /**
  * Which beats start a bar: harmony changes and crashes fall on beat 1, the snare on 2 and 4. The count may lose two
- * beats somewhere (a bar of 2/4) if everything after it fits better that way. Returns each beat's place in its bar.
+ * beats somewhere (a bar of 2/4) if everything after it fits better that way. The bars are counted twice: the first count
+ * shows what kick and snare usually play on each beat of a bar, the second uses that to tell where exactly a count was
+ * lost. Returns each beat's place in its bar.
  */
 export function placeBars(parts: Parts, beats: number[]): number[] {
   const n = beats.length;
@@ -68,6 +72,31 @@ export function placeBars(parts: Parts, beats: number[]): number[] {
   const [c, k, s] = [centred(change), centred(near(CRASH)), centred(near(SNARE))];
   const fit = (i: number, place: number) => (place === 0 ? 3 * c[i] + 2 * k[i] : 0) - (place % 2 === 0 ? 0.5 : -0.5) * s[i];
 
+  const first = countBars(n, fit);
+  const hits = [[36, 0], [36, 0.5], [SNARE, 0], [SNARE, 0.5]].map(([pitch, at]) => {
+    const times = drums.filter((d) => d.pitch === pitch).map((d) => d.start);
+    return beats.map((t, i) => {
+      const beat = (beats[i + 1] ?? t + 0.4) - t;
+      return times.some((h) => Math.abs(h - t - at * beat) < 0.17 * beat);
+    });
+  });
+  // Only beats with drums say anything: a rest fits every place.
+  const played = beats.map((_, i) => hits.some((h) => h[i]));
+  const usual = hits.map((h) => [0, 1, 2, 3].map((p) => {
+    const on = beats.flatMap((_, i) => (played[i] && first[i] === p ? [h[i]] : []));
+    return (on.filter(Boolean).length + 1) / (on.length + 2);
+  }));
+  const pattern = beats.map((_, i) => {
+    if (!played[i]) return [0, 0, 0, 0];
+    const like = [0, 1, 2, 3].map((p) => hits.reduce((sum, h, k) => sum + Math.log(h[i] ? usual[k][p] : 1 - usual[k][p]), 0));
+    const mean = like.reduce((a, b) => a + b, 0) / 4;
+    return like.map((v) => PATTERN_WEIGHT * (v - mean));
+  });
+  return countBars(n, (i, place) => fit(i, place) + pattern[i][place]);
+}
+
+/** The count 1-2-3-4 through all beats with the best total fit, where 2 may be followed by 1 at a cost. */
+function countBars(n: number, fit: (i: number, place: number) => number): number[] {
   const back: Int8Array[] = [];
   let score = [0, 1, 2, 3].map((p) => fit(0, p));
   for (let i = 1; i < n; i++) {

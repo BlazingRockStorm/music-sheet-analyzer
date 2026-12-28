@@ -107,7 +107,7 @@ function isSteady(beats: number[], bpm: number): boolean {
   return beats.filter((_, i) => Math.abs(off[i] - phase - Math.round(off[i] - phase)) < 0.1).length >= STEADY_SHARE * beats.length;
 }
 
-const HI_HAT = 42;
+const HI_HATS = [42, 46];
 
 /** Estimates above this may be double the tempo, those below half of it. */
 const HALF_TEMPO_BELOW = 120;
@@ -130,11 +130,31 @@ export function isBackbeat(beats: number[], drums: Note[]): boolean {
   return snare[1 - kickSide] > snare[kickSide];
 }
 
+/** Late sixteenths it takes to call a song swung, and how many times more of them than of any others between the eighths. */
+const SWING_EVIDENCE = 24;
+const SWING_MARGIN = 2;
+
+/** Whether the drummer plays the second sixteenth of each eighth late, at two thirds of it instead of halfway. */
+export function isSwung(drums: Note[], beats: number[]): boolean {
+  if (beats.length < 2) return false;
+  const position = beatPosition(beats);
+  // Position within the eighth note, -0.5 to 0.5 around its start.
+  const within = drums.map((d) => 2 * position(d.start)).map((v) => v - Math.round(v));
+  const onEighth = within.filter((v) => Math.abs(v) < 0.2).sort((a, b) => a - b);
+  // Hits may be found a little early or late throughout.
+  const shift = onEighth[onEighth.length >> 1] ?? 0;
+  const near = (at: number) => within.filter((v) => Math.abs(((((v - shift) % 1) + 1) % 1) - at) < 0.07).length;
+  const late = near(2 / 3);
+  return late >= SWING_EVIDENCE && late >= SWING_MARGIN * near(1 / 2) && late >= SWING_MARGIN * near(1 / 3);
+}
+
 export interface Form extends Tempo {
   /** Only if the tempo wanders. */
   beats?: TrackedBeats;
   /** Seconds inside bars of two beats. */
   shortBars: number[];
+  /** Sixteenths are played long-short. */
+  swing: boolean;
   sections: Section[];
 }
 
@@ -179,22 +199,15 @@ export function analyseForm(audio: FormAudio, sr: number, parts: Parts, span: Sp
     times = [];
     for (let t = tempo.beatOffset - Math.floor((tempo.beatOffset - span.start) / beat) * beat; t < span.end; t += beat) times.push(t);
   }
-  let places = placeBars(parts, times);
-  if (steady) {
-    // One count for the whole song: the one most beats agree on.
-    const votes = [0, 0, 0, 0];
-    places.forEach((p, i) => votes[(((i - p) % 4) + 4) % 4]++);
-    const first = votes.indexOf(Math.max(...votes));
-    places = times.map((_, i) => (i - first + 4) % 4);
-  }
+  const places = placeBars(parts, times);
   let downbeats = times.filter((_, i) => places[i] === 0);
   if (span.start > 0) {
     // After an audience the drummer counts the band in on the hi-hat: that is not bar 1 yet.
-    const entry = Math.min(...parts.flatMap((p) => p.notes.filter((n) => n.start >= span.start - 0.05 && (p.id !== 'drums' || n.pitch !== HI_HAT)).map((n) => n.start)));
+    const entry = Math.min(...parts.flatMap((p) => p.notes.filter((n) => n.start >= span.start - 0.05 && (p.id !== 'drums' || !HI_HATS.includes(n.pitch))).map((n) => n.start)));
     const first = downbeats.findLastIndex((t) => t <= entry + 0.25 * (60 / tempo.bpm));
     if (first > 0) downbeats = downbeats.slice(first);
   }
-  const shortBars = steady ? [] : times.filter((_, i) => places[i] === 0 && places[i + 1] === 1 && places[i + 2] === 0).map((t) => t + 0.1);
+  const shortBars = times.filter((_, i) => places[i] === 0 && places[i + 1] === 1 && places[i + 2] === 0).map((t) => t + 0.1);
   const sung: Note[] = parts.find((p) => p.id === 'vocals')?.notes ?? [];
   const features = barFeatures(audio.harmony, audio.vocals ?? new Float32Array(audio.mix.length), audio.mix, sr, downbeats, sung);
   return {
@@ -202,6 +215,7 @@ export function analyseForm(audio: FormAudio, sr: number, parts: Parts, span: Sp
     beatOffset: downbeats[0] ?? tempo.beatOffset,
     ...(steady ? {} : { beats: { bpm: tempo.bpm, times: tracked.map((t) => Math.round(t * 1000) / 1000) } }),
     shortBars,
+    swing: isSwung(parts.find((p) => p.id === 'drums')?.notes ?? [], times),
     sections: findSections(features, downbeats),
   };
 }

@@ -8,6 +8,7 @@
  *   npx tsx scripts/drum-train.ts eval    # leave-one-drummer-out scores on the loops (add loops-only to train without the songs)
  *   npx tsx scripts/drum-train.ts songs   # scores on each song, by the current model and by one trained without that song
  *   npx tsx scripts/drum-train.ts build   # train on every loop, write src/drum-model.json
+ *   npx tsx scripts/drum-train.ts open    # train only what tells open hi-hats from closed ones
  */
 import '../src/tfshim';
 import * as tf from '@tensorflow/tfjs-node';
@@ -45,6 +46,8 @@ interface Example extends OnsetExample {
   drummer: string;
   loop: string;
   y: number[];
+  /** Of a hi-hat: whether it was open. */
+  open?: boolean;
 }
 
 type Counts = { tp: number; fp: number; fn: number };
@@ -69,8 +72,10 @@ function match(predicted: number[], actual: number[]): Counts {
 }
 
 function examplesFor(loop: DrummerLoop): Example[] {
+  const near = (key: number, time: number) => loop.hits.some((h) => h.key === key && Math.abs(h.time - time) <= LABEL_TOLERANCE);
   return onsetExamples(loop.audio).map((o) => ({
     ...o,
+    ...(near(42, o.time) !== near(46, o.time) ? { open: near(46, o.time) } : {}),
     drummer: loop.drummer,
     loop: loop.name,
     y: MODEL_CLASSES.map((c) => (truthTimes(loop, c).some((t) => Math.abs(t - o.time) <= LABEL_TOLERANCE) ? 1 : 0)),
@@ -94,7 +99,7 @@ async function train(examples: Example[]): Promise<Omit<DrumModel, 'thresholds'>
       tf.layers.dense({ inputShape: [dim], units: 96, activation: 'relu', kernelRegularizer: tf.regularizers.l2({ l2: 1e-4 }) }),
       tf.layers.dropout({ rate: 0.2 }),
       tf.layers.dense({ units: 48, activation: 'relu' }),
-      tf.layers.dense({ units: MODEL_CLASSES.length, activation: 'sigmoid' }),
+      tf.layers.dense({ units: examples[0].y.length, activation: 'sigmoid' }),
     ],
   });
   model.compile({ optimizer: tf.train.adam(2e-3), loss: 'binaryCrossentropy' });
@@ -111,7 +116,7 @@ async function train(examples: Example[]): Promise<Omit<DrumModel, 'thresholds'>
   return { classes: [...MODEL_CLASSES], mean: Array.from(mean), std: Array.from(std), layers };
 }
 
-const probabilities = (model: Omit<DrumModel, 'thresholds'>, examples: Example[]) => examples.map((e) => predictDrumClasses(e.x, { ...model, thresholds: {} as Record<ModelClass, number> }));
+const probabilities = (model: Omit<DrumModel, 'thresholds'>, examples: Example[]) => examples.map((e) => predictDrumClasses(e.x, model));
 
 /** Per-class probability threshold that maximises F1 on the given loops. */
 function tuneThresholds(probs: number[][], examples: Example[], loops: DrummerLoop[]): Record<ModelClass, number> {
@@ -132,6 +137,36 @@ function tuneThresholds(probs: number[][], examples: Example[], loops: DrummerLo
     thresholds[c] = Math.round(best.t * 100) / 100;
   });
   return thresholds;
+}
+
+const openExamples = (examples: Example[]) => examples.filter((e) => e.open !== undefined).map((e) => ({ ...e, y: [e.open ? 1 : 0] }));
+/** How well open and closed hi-hats are told apart: the mean of both shares, so that guessing gives 50%. */
+function openScore(found: { p: number; open: boolean }[], threshold: number) {
+  const share = (open: boolean) => {
+    const list = found.filter((f) => f.open === open);
+    return list.length ? list.filter((f) => f.p >= threshold === open).length / list.length : NaN;
+  };
+  return { open: share(true), closed: share(false) };
+}
+/** Trained on everything; the threshold comes from songs the model had not heard. */
+async function openHats(): Promise<NonNullable<DrumModel['openHat']>> {
+  const found: { p: number; open: boolean; song: string }[] = [];
+  for (const song of songNames) {
+    const model = await train(openExamples(examplesOf([...loops, ...songLoops.filter((l) => l.drummer !== song)])));
+    const own = openExamples(songLoops.filter((l) => l.drummer === song).flatMap((l) => examplesByLoop.get(l)!));
+    for (const e of own) found.push({ p: predictDrumClasses(e.x, model)[0], open: e.open!, song });
+  }
+  const options = Array.from({ length: 17 }, (_, i) => Math.round((0.1 + 0.05 * i) * 100) / 100);
+  const value = (t: number) => { const s = openScore(found, t); return s.open + s.closed; };
+  const threshold = options.reduce((best, t) => (value(t) > value(best) ? t : best));
+  const percent = (v: number) => (Number.isNaN(v) ? '–' : `${(100 * v).toFixed(0)}%`);
+  for (const song of songNames) {
+    const own = found.filter((f) => f.song === song);
+    const s = openScore(own, threshold);
+    console.log(`open hi-hats, not trained on ${song}: open recognised ${percent(s.open)} of ${own.filter((f) => f.open).length}, closed ${percent(s.closed)} of ${own.filter((f) => !f.open).length}`);
+  }
+  const { mean, std, layers } = await train(openExamples(examplesOf([...loops, ...songLoops])));
+  return { mean, std, layers, threshold };
 }
 
 const loops: DrummerLoop[] = [];
@@ -257,8 +292,12 @@ if (process.argv[2] === 'calibrate') {
   const onSongs = await songThresholds(songNames);
   const played = (c: ModelClass) => songLoops.reduce((n, l) => n + truthTimes(l, c).length, 0);
   const thresholds = Object.fromEntries(MODEL_CLASSES.map((c) => [c, played(c) >= 50 ? onSongs[c] : onLoops[c]])) as Record<ModelClass, number>;
-  writeFileSync(MODEL_FILE, JSON.stringify({ ...model, thresholds, calibration: await calibrateDrums(thresholds) }));
+  writeFileSync(MODEL_FILE, JSON.stringify({ ...model, thresholds, openHat: await openHats(), calibration: await calibrateDrums(thresholds) }));
   console.log('thresholds', thresholds, '\nWrote src/drum-model.json');
+} else if (process.argv[2] === 'open') {
+  // Only the hi-hats, open or closed; everything else in the model stays.
+  const model = JSON.parse(readFileSync(MODEL_FILE, 'utf8')) as DrumModel;
+  writeFileSync(MODEL_FILE, JSON.stringify({ ...model, openHat: await openHats() }));
 } else if (process.argv[2] === 'songs') {
   const bundled = JSON.parse(readFileSync(MODEL_FILE, 'utf8')) as DrumModel;
   for (const song of songNames) {
@@ -293,7 +332,7 @@ if (process.argv[2] === 'calibrate') {
     const thresholds = tuneThresholds(probabilities(model, trainEx), trainEx, trainLoops);
     for (const loop of loops.filter((l) => l.drummer === drummer)) {
       const ex = examplesByLoop.get(loop)!;
-      const probs = ex.map((e) => predictDrumClasses(e.x, { ...model, thresholds }));
+      const probs = ex.map((e) => predictDrumClasses(e.x, model));
       MODEL_CLASSES.forEach((c, ci) => {
         const m = match(ex.flatMap((e, i) => (probs[i][ci] >= thresholds[c] ? [e.time] : [])), truthTimes(loop, c));
         const t = totals.get(c) ?? { tp: 0, fp: 0, fn: 0 };

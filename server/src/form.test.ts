@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Stereo } from './audio';
 import { trackBeats } from './beats';
-import { analyseForm, evenTime, isBackbeat, musicSpan, splitCrowd } from './form';
+import { analyseForm, evenTime, isBackbeat, isSwung, musicSpan, splitCrowd } from './form';
 import { PARTS, type Note } from './parts';
 import { buildMusicXml } from './score';
 import type { StemId } from './separate';
@@ -123,4 +123,20 @@ test('passages with the same chords get the same name, the loudest sung one is t
   );
   const starts = Array.from({ length: bars.length + 1 }, (_, i) => 2 * i);
   assert.deepEqual(findSections(bars, starts).map((s) => `${s.name}@${s.start / 2}`), ['Intro@0', 'Verse 1@8', 'Chorus 1@16', 'Verse 2@24', 'Chorus 2@32', 'Outro@40']);
+});
+
+test('swung sixteenths are told from straight ones', () => {
+  const beats = Array.from({ length: 41 }, (_, i) => 1 + i * 0.75);
+  const hits = (late: number) => beats.slice(0, 40).flatMap((t) => [0, late / 2, 0.5, 0.5 + late / 2].map((at) => ({ pitch: 42, start: t + at * 0.75, duration: 0.1, velocity: 0.5 })));
+  assert.equal(isSwung(hits(2 / 3), beats), true);
+  assert.equal(isSwung(hits(1 / 2), beats), false);
+  assert.equal(isSwung(hits(2 / 3).slice(0, 20), beats), false);
+});
+
+test('a lost half bar is placed where the drum pattern breaks off', () => {
+  const beats = Array.from({ length: 82 }, (_, i) => i * 0.5);
+  // Bars of kick, snare, kick-kick, snare; the bar from beat 40 on has only two beats, and the chords are the same throughout.
+  const place = (i: number) => (i < 42 ? i % 4 : (i - 42) % 4);
+  const drums = beats.flatMap((t, i) => (place(i) % 2 ? [{ pitch: 38, start: t }] : place(i) ? [{ pitch: 36, start: t }, { pitch: 36, start: t + 0.25 }] : [{ pitch: 36, start: t }, { pitch: 49, start: t }]).map((n) => ({ ...n, duration: 0.1, velocity: 0.7 })));
+  assert.deepEqual(placeBars([{ id: 'drums', notes: drums }], beats), beats.map((_, i) => place(i)));
 });

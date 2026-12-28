@@ -8,11 +8,13 @@ export const DRUM_PIECES = [
   { id: 'kick', pitch: 36 },
   { id: 'snare', pitch: 38 },
   { id: 'hihat', pitch: 42 },
+  { id: 'hihat_open', pitch: 46 },
   { id: 'tom_high', pitch: 50 },
   { id: 'tom_mid', pitch: 47 },
   { id: 'tom_floor', pitch: 43 },
   { id: 'ride', pitch: 51 },
   { id: 'crash', pitch: 49 },
+  { id: 'splash', pitch: 55 },
 ] as const;
 export type DrumPieceId = (typeof DRUM_PIECES)[number]['id'];
 
@@ -187,11 +189,13 @@ export interface DrumModel {
   /** Dense layers: kernel[input][output], ReLU between layers, sigmoid at the end. */
   layers: { kernel: number[][]; bias: number[] }[];
   thresholds: Record<ModelClass, number>;
+  /** Says of a hi-hat whether it is open. */
+  openHat?: Pick<DrumModel, 'mean' | 'std' | 'layers'> & { threshold: number };
   calibration?: Record<ModelClass, Calibration>;
 }
 
 /** Probability per MODEL_CLASSES entry that the onset contains that class. */
-export function predictDrumClasses(x: Float32Array, model: DrumModel): number[] {
+export function predictDrumClasses(x: Float32Array, model: Pick<DrumModel, 'mean' | 'std' | 'layers'>): number[] {
   let h = Array.from(x, (v, i) => (v - model.mean[i]) / model.std[i]);
   model.layers.forEach((layer, li) => {
     const out = layer.bias.slice();
@@ -278,7 +282,7 @@ function loadModel(): DrumModel {
  */
 export function detectDrumHits(audio: Float32Array, kit: DrumKit = UNKNOWN_KIT, model: DrumModel = loadModel()): DrumHit[] {
   const onsets = onsetExamples(audio);
-  return decodeDrumHits(onsets, onsets.map((o) => predictDrumClasses(o.x, model)), model.thresholds, kit);
+  return markOpenHats(decodeDrumHits(onsets, onsets.map((o) => predictDrumClasses(o.x, model)), model.thresholds, kit), onsets, model);
 }
 
 /**
@@ -315,11 +319,78 @@ export function decodeDrumHits(
   return hits.sort((a, b) => a.time - b.time);
 }
 
+const RING_FFT = 512;
+/** A cymbal struck alone has nearly all its sound above this. */
+const CYMBAL_HZ = 3000;
+const CYMBAL_SHARE = 0.85;
+const CYMBAL_LEVEL = 0.05;
+/** A splash struck into silence falls by 20 dB sooner than a crash; amid other hits this cannot be measured. */
+const SPLASH_RING_SEC = 0.7;
+const SILENCE_BEFORE_SEC = 1;
+const FLUTTER = 0.25;
+
+/** How much of the sound at an onset is high, and how long that part takes to fall by 20 dB. */
+function ring(audio: Float32Array, time: number): { share: number; seconds: number } {
+  const hop = RING_FFT / 2;
+  const re = new Float64Array(RING_FFT);
+  const im = new Float64Array(RING_FFT);
+  const from = Math.max(0, Math.round((time * DRUM_SR - hop) / hop));
+  const levels = (frame: number) => {
+    for (let i = 0; i < RING_FFT; i++) {
+      re[i] = (audio[frame * hop + i] ?? 0) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / RING_FFT));
+      im[i] = 0;
+    }
+    fft(re, im);
+    let [high, low] = [0, 0];
+    for (let k = 1; k < hop; k++) {
+      const energy = re[k] ** 2 + im[k] ** 2;
+      if ((k * DRUM_SR) / RING_FFT > CYMBAL_HZ) high += energy;
+      else low += energy;
+    }
+    return { high: Math.sqrt(high), low: Math.sqrt(low) };
+  };
+  const attack = Array.from({ length: 8 }, (_, i) => ({ frame: from + i, ...levels(from + i) }));
+  const peak = attack.reduce((p, l) => (l.high > p.high ? l : p));
+  let frame = peak.frame;
+  while (frame * hop < audio.length && levels(frame).high > 0.1 * peak.high) frame++;
+  return { share: peak.high / (peak.high + peak.low || 1), seconds: ((frame - peak.frame) * hop) / DRUM_SR };
+}
+
+/**
+ * Cymbals the classifier has no name for. It learned them on top of a kick, in the loud parts of songs; struck alone in
+ * a soft intro they fit none of its classes. In the songs with a known score every such sound was a cymbal.
+ */
+function loneCymbals(audio: Float32Array, onsets: OnsetExample[], probs: number[][], { thresholds }: DrumModel, kit: DrumKit): (DrumHit & { ringsFor: number })[] {
+  if (kit.cymbals.length > 0 && !kit.cymbals.includes('crash')) return [];
+  return onsets.flatMap((o, i) => {
+    if (o.level < CYMBAL_LEVEL || MODEL_CLASSES.some((c, ci) => probs[i][ci] >= thresholds[c])) return [];
+    const { share, seconds } = ring(audio, o.time);
+    const alone = !onsets.some((p) => p.level >= CYMBAL_LEVEL && p.time < o.time && p.time > o.time - SILENCE_BEFORE_SEC);
+    const piece: DrumPieceId = alone && seconds < SPLASH_RING_SEC ? 'splash' : 'crash';
+    return share >= CYMBAL_SHARE ? [{ piece, time: o.time, level: o.level, ringsFor: seconds }] : [];
+  });
+}
+
+/** A cymbal that rings alone flutters: much softer hits found in its sound are not hits. */
+function withLoneCymbals(hits: DrumHit[], cymbals: (DrumHit & { ringsFor: number })[]): DrumHit[] {
+  const flutter = (h: DrumHit) => cymbals.some((c) => h.time > c.time && h.time < c.time + Math.min(1, c.ringsFor) && h.level < FLUTTER * c.level);
+  return [...hits.filter((h) => !flutter(h)), ...cymbals.map(({ piece, time, level }) => ({ piece, time, level }))].sort((a, b) => a.time - b.time);
+}
+
+function markOpenHats(hits: DrumHit[], onsets: OnsetExample[], { openHat }: DrumModel): DrumHit[] {
+  if (!openHat) return hits;
+  const hats = new Set(hits.filter((h) => h.piece === 'hihat').map((h) => h.time));
+  const heard = onsets.filter((o) => hats.has(o.time));
+  const open = new Set(heard.filter((o) => predictDrumClasses(o.x, openHat)[0] >= openHat.threshold).map((o) => o.time));
+  return hits.map((h) => (h.piece === 'hihat' && open.has(h.time) ? { ...h, piece: 'hihat_open' } : h));
+}
+
 export function transcribeDrums(audio: Float32Array, kit: DrumKit = UNKNOWN_KIT): { notes: Note[]; expected?: NoteCounts } {
   const model = loadModel();
   const onsets = onsetExamples(audio);
   const probs = onsets.map((o) => predictDrumClasses(o.x, model));
-  const notes = decodeDrumHits(onsets, probs, model.thresholds, kit).map((h) => ({
+  const hits = withLoneCymbals(markOpenHats(decodeDrumHits(onsets, probs, model.thresholds, kit), onsets, model), loneCymbals(audio, onsets, probs, model, kit));
+  const notes = hits.map((h) => ({
     pitch: DRUM_PIECES.find((p) => p.id === h.piece)!.pitch,
     start: h.time,
     duration: 0.1,

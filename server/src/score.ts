@@ -175,15 +175,55 @@ function pitchXml(midi: number, keyFifths: number): string {
 /** Drums by General MIDI key. */
 const DRUM_PIECE: Record<number, DrumPiece> = { 36: 'K', 38: 'S', 42: 'HC', 46: 'HO', 43: 'F', 47: 'T', 50: 'H', 49: 'C', 51: 'R', 55: 'SP', 44: 'HF', 52: 'CH', 57: 'CC' };
 
-/** Transcribed drums as bars of the same staff that scores copied from a book use. Open hi-hats are not told apart. */
+/** Distance (in beats) to the nearest of some positions in the beat. */
+const missBy = (at: number, places: number[]) => Math.min(...places.map((p) => Math.abs(at - p)));
+const SIXTHS = [0, 1 / 6, 2 / 6, 3 / 6, 4 / 6, 5 / 6, 1];
+
+/** Beats (counted from tick 0) in which the hits lie on two triplets of sixteenths, not on the sixteenths of the sheet. */
+function sextupletBeats(notes: Note[], tl: Timeline): Set<number> {
+  if (tl.grid !== 4 || tl.step !== 1) return new Set();
+  const sixteenths = tl.swing ? [0, 1 / 3, 1 / 2, 5 / 6, 1] : [0, 1 / 4, 1 / 2, 3 / 4, 1];
+  const beats = new Map<number, Set<number>>();
+  for (const n of notes) {
+    // A hit of the next beat may come a little early.
+    const at = (n.start - tl.origin) / tl.tickSec / 4;
+    const beat = Math.floor(at + 1 / 12);
+    beats.set(beat, (beats.get(beat) ?? new Set()).add(Math.max(0, at - beat)));
+  }
+  const mean = (list: number[], places: number[]) => list.reduce((s, at) => s + missBy(at, places), 0) / list.length;
+  return new Set(
+    [...beats].flatMap(([beat, hits]) => {
+      const list = [...hits];
+      const onSixths = mean(list, SIXTHS);
+      return beat >= 0 && new Set(list.map((at) => Math.round(at * 6))).size >= 3 && onSixths < 0.05 && mean(list, sixteenths) - onSixths > 0.035 ? [beat] : [];
+    }),
+  );
+}
+
+/** Transcribed drums as bars of the same staff that scores copied from a book use. */
 export function drumBars(part: ScorePart, tl: Timeline): DrumBar[] {
   const layout: Bar[] = barsUntil(tl, Math.max(0, ...part.notes.map((n) => toGrid(n.start, tl))));
+  const sextuplets = sextupletBeats(part.notes, tl);
+  /** Position in sixths of a beat, for hits of a beat that is written as two triplets. */
+  const sixthOf = (n: Note) => {
+    const sixth = Math.round(((n.start - tl.origin) / tl.tickSec / 4) * 6);
+    return sextuplets.has(Math.floor(sixth / 6)) ? sixth : undefined;
+  };
+  const even = part.notes.filter((n) => sixthOf(n) === undefined);
   const bars = layout.map(({ beats }, m): DrumBar => ({ number: m + 1, notes: [], ...(beats === 2 ? { beats } : {}) }));
   // Hands and feet are limited separately, so that a busy moment does not lose its kick.
-  const [feet, hands] = [true, false].map((kick) => staffEvents({ def: part.def, notes: part.notes.filter((n) => (n.pitch in DRUM_PIECE && isFoot(DRUM_PIECE[n.pitch])) === kick) }, part.def.staves[0], tl));
-  for (const { start, pitches } of [...hands, ...feet]) {
+  const [feet, hands] = [true, false].map((kick) => staffEvents({ def: part.def, notes: even.filter((n) => (n.pitch in DRUM_PIECE && isFoot(DRUM_PIECE[n.pitch])) === kick) }, part.def.staves[0], tl));
+  const split = new Map<number, Set<number>>();
+  for (const n of part.notes) {
+    const sixth = sixthOf(n);
+    if (sixth !== undefined) split.set(sixth, (split.get(sixth) ?? new Set()).add(n.pitch));
+  }
+  const onSixths = [...split].map(([sixth, pitches]) => ({ start: (sixth * 4) / 6, pitches: [...pitches] }));
+  for (const { start, pitches } of [...hands, ...feet, ...onSixths]) {
     const m = layout.findLastIndex((b) => b.start <= start);
-    for (const piece of pitches.flatMap((p) => DRUM_PIECE[p] ?? [])) bars[m].notes.push({ at: start - layout[m].start, piece });
+    // Two hits close together may land on one step, but one hi-hat is not open and closed at once.
+    const pieces = pitches.flatMap((p) => DRUM_PIECE[p] ?? []).filter((piece, _, all) => piece !== 'HC' || !all.includes('HO'));
+    for (const piece of pieces) bars[m].notes.push({ at: start - layout[m].start, piece, ...(piece === 'HO' ? { sign: 'o' as const } : {}) });
   }
   return bars;
 }

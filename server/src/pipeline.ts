@@ -138,8 +138,10 @@ export async function processSong(dir: string, inputPath: string, title: string,
   };
   const heard = { mix: mixMono, drums: monoOf('drums'), vocals: monoOf('vocals'), harmony };
   const tempo = analyseForm(heard, ANALYSIS_SR, analysis.parts, span);
+  // Only sixteenths can be swung.
+  const swing = (found: boolean) => (found && subdivision === 4 ? { swing: true } : {});
   const key = detectKey(analysis.parts.filter((p) => partKind(p.id) === 'pitched').flatMap((p) => p.notes));
-  const detected = { bpm: tempo.bpm, beatOffset: round3(tempo.beatOffset), keyFifths: key.fifths, keyMode: key.mode, keyName: key.name, subdivision, ...shortBars(tempo.shortBars) } as const;
+  const detected = { bpm: tempo.bpm, beatOffset: round3(tempo.beatOffset), keyFifths: key.fifths, keyMode: key.mode, keyName: key.name, subdivision, ...swing(tempo.swing), ...shortBars(tempo.shortBars) } as const;
 
   // Requested values win over detection; a requested tempo still needs its bar lines placed.
   const requestedTempo = plan.bpm ? analyseForm(heard, ANALYSIS_SR, analysis.parts, span, plan.bpm) : tempo;
@@ -151,6 +153,8 @@ export async function processSong(dir: string, inputPath: string, title: string,
     ...detected,
     bpm: requestedTempo.bpm,
     beatOffset: round3(requestedTempo.beatOffset),
+    swing: undefined,
+    ...swing(requestedTempo.swing),
     shortBars: undefined,
     ...shortBars(requestedTempo.shortBars),
     keyFifths: requestedKey.fifths,
